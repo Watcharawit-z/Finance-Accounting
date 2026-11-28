@@ -4,7 +4,7 @@
    ค่าแอดมาจาก: กรอกเองในหน้านี้ หรือ SellerHub ส่งเข้ามาที่ /api/ingest/ad-spend (กุญแจ APP_INGEST_KEY)
    เปิดแบบไม่มีเซิร์ฟเวอร์ (เก็บในเบราว์เซอร์) ไม่มีรหัสให้แยก — ค่าแอดเก็บในเบราว์เซอร์เครื่องนั้น
    =================================================================== */
-const OWNER = { key: '', ads: [], loading: false, error: '', pick: [] };
+const OWNER = { key: '', ads: [], loading: false, error: '', pick: [], widget: undefined };
 function ownerVisible() { return SYNC.mode !== 'server' || SYNC.role === 'owner'; }
 const adsLocalKey = () => 'financii.ads.' + SYNC.book;
 function adsLocalAll() { try { return JSON.parse(lsGet(adsLocalKey()) || '[]'); } catch (e) { return []; } }
@@ -201,6 +201,64 @@ function modalTeamPass() {
     },
   });
 }
+/* ---------- วิดเจ็ต iPhone (แอป Scriptable) ----------
+   เจ้าของสร้างกุญแจอ่านอย่างเดียวของบริษัทที่เปิดอยู่ เว็บประกอบสคริปต์ (ต้นแบบ /widget/financii-widget.js)
+   ใส่ที่อยู่เว็บ รหัสสมุด และกุญแจ ให้คัดลอกไปวางในแอป Scriptable — กุญแจเห็นครั้งเดียว สร้างใหม่/ปิด = สคริปต์เดิมใช้ไม่ได้ทันที */
+const widgetApi = (method) => fetch('/api/widget-key?book=' + encodeURIComponent(SYNC.book), { method, headers: syncHeaders() })
+  .then(function (r) { return r.json().catch(() => null).then(function (b) {
+    if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
+    return b;
+  }); });
+function widgetCard() {
+  if (SYNC.mode !== 'server' || SYNC.role !== 'owner') return '';
+  if (OWNER.widget === undefined) {
+    OWNER.widget = null;
+    widgetApi('GET').then(function (b) { OWNER.widget = b; render(); }).catch(function () { OWNER.widget = { set: false, error: true }; render(); });
+  }
+  const st = OWNER.widget;
+  const on = Boolean(st && st.set);
+  return card({
+    title: 'วิดเจ็ต iPhone', sub: 'ดูยอดขาย กำไรหลังค่าแอด เงินสด ลูกหนี้ บนหน้าจอโฮม ไม่ต้องเปิดเว็บ',
+    actions: on ? btn('widget:new', 'สร้างสคริปต์ใหม่') + btn('widget:off', 'ปิดวิดเจ็ต', 'danger') : btn('widget:new', 'สร้างวิดเจ็ต', 'primary'),
+    body: '<div class="kv"><div><span>สถานะ</span><b>' + (st === null ? 'กำลังตรวจ…' : on ? 'เปิดใช้อยู่ · สร้างเมื่อ ' + esc(thDate(String(st.updatedAt).slice(0, 10)))
+        : 'ยังไม่ได้สร้าง') + '</b></div>'
+      + '<div><span>บริษัท</span><b>' + esc(DB.company.name) + '</b></div></div>',
+    foot: 'ใช้แอป Scriptable (ฟรีใน App Store) · ตัวเลขอ่านอย่างเดียว แก้ข้อมูลไม่ได้ · แตะวิดเจ็ตแล้วเปิดเว็บนี้ · '
+      + 'สร้างใหม่หรือปิดแล้ว สคริปต์เดิมหยุดทำงานทันที',
+  });
+}
+async function widgetCreate() {
+  const [tpl, k] = await Promise.all([
+    fetch('/widget/financii-widget.js', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('โหลดต้นแบบสคริปต์ไม่ได้'); return r.text(); }),
+    widgetApi('POST'),
+  ]);
+  const q = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const script = tpl.replace('__SITE__', q(location.origin)).replace('__BOOK__', q(k.book)).replace('__KEY__', q(k.key));
+  OWNER.widget = { set: true, updatedAt: new Date().toISOString() };
+  render();
+  modal({
+    title: 'ตั้งวิดเจ็ตบน iPhone', sub: 'สคริปต์นี้มีกุญแจของ ' + DB.company.name + ' — เห็นครั้งเดียว ปิดหน้าต่างแล้วต้องสร้างใหม่',
+    body: '<ol class="steps">'
+      + '<li>ติดตั้งแอป <b>Scriptable</b> จาก App Store (ฟรี)</li>'
+      + '<li>กด <b>คัดลอกสคริปต์</b> ด้านล่าง</li>'
+      + '<li>เปิด Scriptable กด <b>+</b> มุมขวาบน วางสคริปต์ แตะชื่อด้านบนตั้งว่า <b>Financii</b> แล้วกด Done</li>'
+      + '<li>กด ▶ ลองรันหนึ่งครั้ง (ครั้งแรกแอปขออนุญาตต่อเน็ต กดอนุญาต)</li>'
+      + '<li>หน้าจอโฮม กดค้างที่ว่าง → <b>แก้ไข</b> → <b>เพิ่มวิดเจ็ต</b> → ค้นหา <b>Scriptable</b> → เลือกขนาด (เล็ก กลาง ใหญ่) → เพิ่ม</li>'
+      + '<li>กดค้างที่วิดเจ็ต → <b>แก้ไขวิดเจ็ต</b> → Script เลือก <b>Financii</b></li>'
+      + '</ol>'
+      + '<div class="flds"><div class="fld-w wide"><label for="f_widgetScript">สคริปต์ (กดค้างเพื่อเลือกทั้งหมดได้)</label>'
+      + '<textarea id="f_widgetScript" name="widgetScript" rows="6" readonly class="mono">' + esc(script) + '</textarea></div></div>',
+    submitLabel: 'คัดลอกสคริปต์',
+    onSubmit: function () {
+      const el = document.getElementById('f_widgetScript');
+      const done = function () { toast('คัดลอกสคริปต์แล้ว', 'ok', 'เปิด Scriptable กด + แล้ววาง'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(script).then(done).catch(function () { el.select(); document.execCommand('copy'); done(); });
+      } else { el.select(); document.execCommand('copy'); done(); }
+    },
+  });
+}
+
 /** กดปุ่มผู้ใช้บนแถบบน */
 function modalUserAccount() {
   const owner = SYNC.role === 'owner';
@@ -277,6 +335,19 @@ EXTRA_DISPATCH.push(function (head, rest, arg) {
     if (!s) OWNER.pick = [];
     else OWNER.pick = OWNER.pick.indexOf(s) >= 0 ? OWNER.pick.filter((x) => x !== s) : OWNER.pick.concat([s]);
     render();
+    return true;
+  }
+  if (head === 'widget') {
+    if (SYNC.role !== 'owner') return true;
+    if (rest[0] === 'new') {
+      if (OWNER.widget && OWNER.widget.set && !confirm('สร้างสคริปต์ใหม่แล้ว วิดเจ็ตที่ตั้งไว้เดิมจะหยุดทำงาน ต้องวางสคริปต์ใหม่แทน — ทำต่อไหม?')) return true;
+      widgetCreate().catch(function (e) { toast('สร้างวิดเจ็ตไม่สำเร็จ', 'err', e.message); });
+    }
+    if (rest[0] === 'off') {
+      if (!confirm('ปิดวิดเจ็ต? วิดเจ็ตบน iPhone ที่ตั้งไว้จะขึ้นว่ากุญแจใช้ไม่ได้')) return true;
+      widgetApi('DELETE').then(function () { OWNER.widget = { set: false }; render(); toast('ปิดวิดเจ็ตแล้ว', 'ok'); })
+        .catch(function (e) { toast('ปิดวิดเจ็ตไม่สำเร็จ', 'err', e.message); });
+    }
     return true;
   }
   if (head !== 'owner') return false;

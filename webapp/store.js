@@ -283,6 +283,10 @@ async function authSet(key, hash, salt) {
     ON CONFLICT (key) DO UPDATE SET hash = EXCLUDED.hash, salt = EXCLUDED.salt, updated_at = now()`, [key, hash, salt]));
 }
 
+async function authDel(key) {
+  return withClient((c) => c.query('DELETE FROM financii_auth WHERE key = $1', [key]));
+}
+
 /* ---------- ค่าแอดรายวัน ---------- */
 const MAX_AD_ITEMS = 2000;
 /** ตรวจรายการก่อนเขียน — ผิดแถวเดียวไม่รับทั้งชุด บอกแถวที่ผิด · amount null = ลบวันนั้น (เฉพาะที่อนุญาต) */
@@ -356,4 +360,4 @@ async function healthy() {
 }
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
-  adsList, adsUpsert, cleanAdItems, authGet, authSet, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  adsList, adsUpsert, cleanAdItems, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

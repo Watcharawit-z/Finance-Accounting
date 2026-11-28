@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const widget = require('./widget');
 
 const PORT = Number(process.env.PORT || 3000);
 const PASSCODE = String(process.env.APP_PASSCODE || '');
@@ -32,6 +33,21 @@ function teamMatch(got) {
 /* ตั้งรหัสใดรหัสหนึ่งไว้ = ต้องใส่รหัสก่อนเข้าทุกครั้ง (ไม่มีรหัสทีมแต่มีรหัสเจ้าของ = เข้าได้เฉพาะเจ้าของ จนกว่าจะตั้งรหัสทีม) */
 const needsPass = () => Boolean(PASSCODE || TEAM || OWNER_PASSCODE);
 const html = fs.readFileSync(path.join(__dirname, 'index.html'));
+/* ไฟล์ประกอบที่เปิดให้โหลดได้ — ไอคอน (โลโก้ หน้าจอโฮม แท็บเบราว์เซอร์) และแมนิเฟสต์ของแอป
+   รายชื่อตายตัวตอนเริ่ม ไม่อ่านตามเส้นทางที่ผู้ใช้ส่งมา จึงไม่มีทางหลุดไปอ่านไฟล์อื่น */
+const STATIC = new Map();
+function addStatic(urlPath, file, type, maxAge) {
+  try { STATIC.set(urlPath, { body: fs.readFileSync(path.join(__dirname, file)), type, maxAge }); }
+  catch (e) { console.warn('ไม่พบไฟล์ ' + file); }
+}
+try {
+  fs.readdirSync(path.join(__dirname, 'icons')).filter((f) => /^[a-z0-9-]+\.png$/.test(f))
+    .forEach((f) => addStatic('/icons/' + f, 'icons/' + f, 'image/png', 86400));
+} catch (e) { /* ไม่มีโฟลเดอร์ไอคอน */ }
+addStatic('/favicon.ico', 'icons/favicon-32.png', 'image/png', 86400);
+addStatic('/apple-touch-icon.png', 'icons/apple-touch-icon.png', 'image/png', 86400);
+addStatic('/manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json; charset=utf-8', 0);
+addStatic('/widget/financii-widget.js', 'scriptable/financii-widget.js', 'text/plain; charset=utf-8', 0);   // ต้นแบบสคริปต์วิดเจ็ต
 const etag = '"' + crypto.createHash('sha1').update(html).digest('hex').slice(0, 16) + '"';
 
 const json = (res, code, body) => {
@@ -45,6 +61,7 @@ const json = (res, code, body) => {
  * ★ ส่วนหัวของ HTTP รับได้แค่อักขระ ASCII รหัสผ่านภาษาไทยจึงต้องเข้ารหัส base64 มา
  *   ไม่งั้นเบราว์เซอร์จะโยนข้อผิดพลาดตั้งแต่ตอนตั้งค่าส่วนหัว
  */
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 function sameSecret(got, want) {
   const a = crypto.createHash('sha256').update(String(got)).digest();
   const b = crypto.createHash('sha256').update(String(want)).digest();
@@ -125,6 +142,26 @@ async function api(req, res, url, query) {
     }
   }
 
+  /* วิดเจ็ต iPhone อ่านตัวเลขสรุป — ใช้กุญแจวิดเจ็ตที่เจ้าของสร้าง (อ่านอย่างเดียว ไม่ใช่รหัสผ่าน)
+     GET /api/widget?book=… · ส่วนหัว Authorization: Bearer <กุญแจ> */
+  if (url === '/api/widget') {
+    if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
+    const wbook = query.get('book') || store.DEFAULT_BOOK;
+    if (!store.validBook(wbook)) return json(res, 400, { error: { code: 'BAD_BOOK', message: 'รหัสสมุดไม่ถูกต้อง' } });
+    const h = String(req.headers.authorization || '');
+    const key = h.toLowerCase().startsWith('bearer ') ? h.slice(7).trim() : '';
+    const rec = key ? await store.authGet('widget:' + wbook) : null;
+    if (!rec || !sameSecret(sha256(key), rec.hash)) {
+      return json(res, 401, { error: { code: 'BAD_WIDGET_KEY', message: 'กุญแจวิดเจ็ตไม่ถูกต้อง หรือถูกยกเลิกแล้ว — สร้างสคริปต์ใหม่ที่หน้าตั้งค่า' } });
+    }
+    const s = await store.read(wbook);
+    if (!s.data) return json(res, 404, { error: { code: 'NOT_FOUND', message: 'ไม่พบสมุดบัญชีนี้' } });
+    const r = widget.adsFrom(s.data);
+    const ads = await store.adsList(wbook, r.from, r.today);
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, Object.assign({ book: wbook, version: s.version }, widget.summarize(s.data, ads)));
+  }
+
   const role = roleOf(req);
   if (!role) {
     return json(res, 401, { error: { code: 'PASSCODE_REQUIRED', message: 'รหัสผ่านไม่ถูกต้อง' } });
@@ -160,6 +197,26 @@ async function api(req, res, url, query) {
     TEAM = { hash, salt };
     TEAM_OK.clear();
     return json(res, 200, { ok: true });
+  }
+  /* กุญแจวิดเจ็ต iPhone — เฉพาะเจ้าของ · หนึ่งกุญแจต่อสมุดหนึ่งเล่ม สร้างใหม่ = กุญแจเดิมใช้ไม่ได้ทันที
+     เก็บเฉพาะแฮช sha256 (กุญแจสุ่ม 192 บิต ไม่ต้องใช้ scrypt) กุญแจจริงเห็นครั้งเดียวตอนสร้าง */
+  if (url === '/api/widget-key') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'เฉพาะเจ้าของสร้างวิดเจ็ตได้' } });
+    const k = 'widget:' + book;
+    if (req.method === 'GET') {
+      const rec = await store.authGet(k);
+      return json(res, 200, { book, set: Boolean(rec), updatedAt: rec ? rec.updatedAt : null });
+    }
+    if (req.method === 'POST') {
+      const key = crypto.randomBytes(24).toString('base64url');
+      await store.authSet(k, sha256(key), 'sha256');
+      return json(res, 200, { ok: true, book, key });
+    }
+    if (req.method === 'DELETE') {
+      await store.authDel(k);
+      return json(res, 200, { ok: true, book });
+    }
+    return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
   }
   /* ค่าแอดรายวัน — เฉพาะรหัสเจ้าของ (รหัสร่วมได้ 403 ข้อมูลไม่ออกจากเซิร์ฟเวอร์) */
   if (url === '/api/ads') {
@@ -256,6 +313,12 @@ const server = http.createServer(function (req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD' });
     return res.end();
+  }
+  const st = STATIC.get(url);
+  if (st) {
+    res.writeHead(200, { 'content-type': st.type, 'content-length': st.body.length,
+      'cache-control': st.maxAge ? 'public, max-age=' + st.maxAge : 'no-cache', 'x-content-type-options': 'nosniff' });
+    return res.end(req.method === 'HEAD' ? undefined : st.body);
   }
   if (req.headers['if-none-match'] === etag) { res.writeHead(304); return res.end(); }
 

@@ -1,58 +1,69 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Financii</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Financii">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1450">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=Noto+Sans+Thai+Looped:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 /* Hallmark · genre: playful · macrostructure: Index-First · design-system: design.md · designed-as-app
- * theme: custom · vibe: "เป็นมิตร โค้งมน อบอุ่น แต่แม่นยำ" · paper: oklch(96.9% 0.009 85) · accent: oklch(53% 0.135 235)
+ * theme: custom (brand) · vibe: "สีโลโก้ กรมท่า น้ำเงินสด เป็นมิตร โค้งมน" · paper: oklch(97.1% 0.008 262) · accent: oklch(53% 0.21 262)
+ * brand navy: oklch(24.7% 0.107 266) · cyan: oklch(78% 0.143 226) · source: โลโก้ของเจ้าของ (icons/)
  * display: Mitr · body: Noto Sans Thai Looped · mono: IBM Plex Mono · axes: light / rounded-sans / cool
- * nav: icon rail + page column (light) + bordered top bar · footer: none (app) · enrichment: none
+ * nav: icon rail (navy) + page column + bordered top bar · footer: none (app) · enrichment: none
  * pre-emit critique: P4 H5 E4 S4 R4 V4 · studied: no · context: explicit (เจ้าของเลือก "เป็นมิตร โค้งมน")
  */
 /* ===================================================================
    โทเค็นดีไซน์ — ระบบที่ล็อกไว้ใน design.md
-   พื้นขาวอุ่น ตัวหนังสือเทาเข้มอมฟ้า สีเน้นฟ้าใสสีเดียว มุมโค้ง ปุ่มแคปซูล เงานุ่ม
+   สีตามโลโก้: กรมท่า น้ำเงินสด ฟ้าไซแอน · พื้นขาวอมฟ้า ตัวหนังสือกรมท่า · มุมโค้ง ปุ่มแคปซูล เงานุ่ม
    =================================================================== */
 :root{
-  /* สี — OKLCH ทั้งหมด พื้นเอียงอุ่น (hue 85) ตัวหนังสือเอียงฟ้า (hue 250) */
-  --color-paper:      oklch(99.2% 0.004 85);
-  --color-paper-2:    oklch(96.9% 0.009 85);
-  --color-paper-3:    oklch(94.2% 0.012 85);
-  --color-rule:       oklch(91.5% 0.011 85);
-  --color-rule-2:     oklch(80%   0.014 80);
-  --color-field:      oklch(64%   0.016 80);    /* ขอบช่องกรอก ≥ 3:1 ให้เห็นกรอบชัด */
-  --color-faint:      oklch(62%   0.012 250);   /* ตัวอย่างในช่องกรอก จุดตกแต่ง ≥ 3:1 */
-  --color-muted:      oklch(49%   0.014 250);   /* ≥ 4.5:1 บนทุกพื้น */
-  --color-ink-2:      oklch(36%   0.016 250);
-  --color-ink:        oklch(25%   0.018 250);
-  --color-accent:     oklch(53%   0.135 235);
-  --color-accent-2:   oklch(47%   0.13  237);   /* ปุ่มหลักตอนชี้/กด · ตัวหนังสือบนพื้นฟ้าอ่อน */
-  --color-accent-soft:oklch(95.2% 0.028 230);   /* พื้นของสิ่งที่เลือก */
-  --color-accent-ink: oklch(99%   0.004 235);
-  --color-focus:      oklch(56%   0.16  235);
-  --color-graphite:   oklch(27%   0.020 250);   /* พื้นแจ้งเตือน — ชั้นมืดชั้นเดียว */
-  --color-graphite-2: oklch(34%   0.022 250);
-  --color-on-graphite:oklch(96%   0.006 85);
-  --color-on-graphite-2:oklch(80% 0.012 250);
-  --color-accent-on-graphite: oklch(78% 0.11 230);
+  /* สี — OKLCH ทั้งหมด ตามโลโก้: กรมท่า (hue 266) น้ำเงินสด ฟ้าไซแอน · พื้นขาวอมฟ้า ตัวหนังสือกรมท่า */
+  --color-paper:      oklch(99.3% 0.003 260);
+  --color-paper-2:    oklch(97.1% 0.008 262);
+  --color-paper-3:    oklch(94.4% 0.013 262);
+  --color-rule:       oklch(91.6% 0.014 262);
+  --color-rule-2:     oklch(82%   0.020 262);
+  --color-field:      oklch(62%   0.030 262);    /* ขอบช่องกรอก ≥ 3:1 ให้เห็นกรอบชัด */
+  --color-faint:      oklch(61%   0.026 262);   /* ตัวอย่างในช่องกรอก จุดตกแต่ง ≥ 3:1 */
+  --color-muted:      oklch(48.5% 0.032 264);   /* ≥ 4.5:1 บนทุกพื้น */
+  --color-ink-2:      oklch(35%   0.050 266);
+  --color-ink:        oklch(23%   0.060 267);
+  --color-accent:     oklch(53%   0.210 262);
+  --color-accent-2:   oklch(45.5% 0.205 266);   /* ปุ่มหลักตอนชี้/กด · ตัวหนังสือบนพื้นฟ้าอ่อน */
+  --color-accent-soft:oklch(95%   0.030 258);   /* พื้นของสิ่งที่เลือก */
+  --color-accent-ink: oklch(99%   0.004 260);
+  --color-focus:      oklch(56%   0.210 260);
+  --color-graphite:   oklch(24.7% 0.107 266);   /* กรมท่าของโลโก้ — แถบไอคอนหมวด แจ้งเตือน */
+  --color-graphite-2: oklch(32%   0.120 266);
+  --color-on-graphite:oklch(97%   0.010 255);
+  --color-on-graphite-2:oklch(80%   0.050 255);
+  --color-accent-on-graphite: oklch(78%   0.143 226);
   --color-pos:        oklch(48%   0.11  155);
   --color-pos-soft:   oklch(95.5% 0.035 155);
   --color-neg:        oklch(52%   0.18  27);
   --color-neg-soft:   oklch(95.5% 0.028 27);
   --color-warn:       oklch(52%   0.11  70);
   --color-warn-soft:  oklch(95.5% 0.045 82);
-  --color-info:       oklch(50%   0.12  235);
-  --color-info-soft:  oklch(95.5% 0.025 230);
-  --color-series-2:   oklch(78%   0.035 75);    /* กราฟชุดที่สอง — ทรายอุ่น ไม่แข่งกับสีฟ้า */
+  --color-info:       oklch(50%   0.160 262);
+  --color-info-soft:  oklch(95.5% 0.028 258);
+  --color-series-2:   oklch(78%   0.110 226);    /* กราฟชุดที่สอง — ฟ้าไซแอนของโลโก้ อ่อนกว่าชุดหลัก */
   --color-series-warn:oklch(72%   0.12  70);
   --color-series-neg: oklch(63%   0.16  27);
-  --color-scrim:      oklch(25%   0.018 250 / 0.40);
-  --color-print-desk: oklch(30%   0.016 250);
-  --color-print-bar:  oklch(20%   0.014 250);
-  --color-print-ink:  oklch(93%   0.008 85);
-  --color-print-muted:oklch(70%   0.012 250);
+  --color-scrim:      oklch(20%   0.080 266 / 0.45);
+  --color-print-desk: oklch(28%   0.060 266);
+  --color-print-bar:  oklch(20%   0.070 267);
+  --color-print-ink:  oklch(94%   0.010 255);
+  --color-print-muted:oklch(72%   0.030 260);
 
   /* ฟอนต์ — สามตระกูลเป็นเพดาน ทุกตระกูลมีอักษรไทย (Plex Mono ตกไปใช้ Noto Thai Looped สำหรับตัวไทย)
      Mitr เฉพาะหัวเรื่อง — เลข 0 มีขีดและกว้างไม่เท่ากัน จำนวนเงินทุกที่ใช้ฟอนต์เนื้อความ (ตัวเลขกว้างเท่ากัน) */
@@ -78,10 +89,10 @@
   /* มุม — ปุ่มแคปซูล ช่องกรอก 8 รายการ 10 การ์ด 12 (เพดาน) */
   --radius-btn: 999px; --radius-ctl: 8px; --radius-item: 10px; --radius-panel: 12px;
   --ctl-h: 40px;                 /* ปุ่ม = ช่องกรอก */
-  --shadow-btn:   0 1px 2px oklch(40% 0.10 235 / 0.25);
-  --shadow-card:  0 1px 2px oklch(35% 0.03 70 / 0.05), 0 6px 18px -10px oklch(35% 0.04 70 / 0.20);
-  --shadow-lift:  0 2px 4px oklch(35% 0.03 70 / 0.06), 0 14px 28px -12px oklch(35% 0.05 235 / 0.28);
-  --shadow-float: 0 2px 6px oklch(25% 0.02 250 / 0.08), 0 18px 40px -10px oklch(25% 0.03 250 / 0.26);
+  --shadow-btn:   0 1px 2px oklch(40% 0.15 264 / 0.30);
+  --shadow-card:  0 1px 2px oklch(30% 0.06 266 / 0.06), 0 6px 18px -10px oklch(30% 0.08 266 / 0.22);
+  --shadow-lift:  0 2px 4px oklch(30% 0.06 266 / 0.07), 0 14px 28px -12px oklch(40% 0.14 262 / 0.32);
+  --shadow-float: 0 2px 6px oklch(22% 0.06 266 / 0.10), 0 18px 40px -10px oklch(22% 0.08 266 / 0.30);
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
@@ -112,40 +123,40 @@
 /* โหมดมืด — โทนเดียวกัน แผงที่อยู่สูงกว่าสว่างกว่า ไม่เปลี่ยนสีหลัก */
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --color-paper: oklch(22% 0.012 75); --color-paper-2: oklch(18% 0.010 75); --color-paper-3: oklch(26% 0.014 75);
-    --color-rule: oklch(30% 0.012 75); --color-rule-2: oklch(42% 0.014 75); --color-field: oklch(52% 0.016 75); --color-faint: oklch(56% 0.012 250);
-    --color-muted: oklch(71% 0.012 250); --color-ink-2: oklch(85% 0.008 250); --color-ink: oklch(95% 0.006 85);
-    --color-accent: oklch(73% 0.115 232); --color-accent-2: oklch(80% 0.09 232); --color-accent-soft: oklch(30% 0.05 235);
-    --color-accent-ink: oklch(18% 0.02 240); --color-focus: oklch(76% 0.12 232);
-    --color-graphite: oklch(12% 0.010 250); --color-graphite-2: oklch(22% 0.014 250);
-    --color-pos: oklch(74% 0.12 155); --color-pos-soft: oklch(27% 0.045 155);
-    --color-neg: oklch(73% 0.13 27); --color-neg-soft: oklch(28% 0.05 27);
-    --color-warn: oklch(80% 0.11 75); --color-warn-soft: oklch(29% 0.045 75);
-    --color-info: oklch(75% 0.10 232); --color-info-soft: oklch(28% 0.04 235);
-    --color-series-2: oklch(50% 0.03 75);
-    --color-scrim: oklch(8% 0.01 250 / 0.62);
-    --shadow-card: 0 1px 2px oklch(5% 0.01 250 / 0.45), 0 6px 18px -10px oklch(5% 0.01 250 / 0.6);
-    --shadow-lift: 0 2px 4px oklch(5% 0.01 250 / 0.5), 0 14px 28px -12px oklch(5% 0.01 250 / 0.7);
-    --shadow-float: 0 2px 6px oklch(5% 0.01 250 / 0.5), 0 18px 40px -10px oklch(5% 0.01 250 / 0.65);
+    --color-paper: oklch(23.5% 0.075 266); --color-paper-2: oklch(18.5% 0.075 267); --color-paper-3: oklch(28% 0.080 265);
+    --color-rule: oklch(31% 0.070 265); --color-rule-2: oklch(42% 0.070 263); --color-field: oklch(56% 0.060 260); --color-faint: oklch(60% 0.050 258);
+    --color-muted: oklch(74% 0.040 255); --color-ink-2: oklch(87% 0.020 255); --color-ink: oklch(96.5% 0.008 255);
+    --color-accent: oklch(72% 0.150 245); --color-accent-2: oklch(80% 0.120 235); --color-accent-soft: oklch(32% 0.100 262);
+    --color-accent-ink: oklch(18% 0.070 267); --color-focus: oklch(78% 0.130 230);
+    --color-graphite: oklch(14% 0.060 268); --color-graphite-2: oklch(25% 0.090 266);
+    --color-pos: oklch(76% 0.130 155); --color-pos-soft: oklch(29% 0.060 160);
+    --color-neg: oklch(74% 0.140 25); --color-neg-soft: oklch(30% 0.070 25);
+    --color-warn: oklch(82% 0.120 80); --color-warn-soft: oklch(31% 0.060 75);
+    --color-info: oklch(76% 0.120 240); --color-info-soft: oklch(30% 0.080 255);
+    --color-series-2: oklch(62% 0.110 226);
+    --color-scrim: oklch(8% 0.04 268 / 0.62);
+    --shadow-card: 0 1px 2px oklch(6% 0.04 268 / 0.5), 0 6px 18px -10px oklch(6% 0.04 268 / 0.65);
+    --shadow-lift: 0 2px 4px oklch(6% 0.04 268 / 0.55), 0 14px 28px -12px oklch(6% 0.04 268 / 0.75);
+    --shadow-float: 0 2px 6px oklch(6% 0.04 268 / 0.55), 0 18px 40px -10px oklch(6% 0.04 268 / 0.7);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"]{
-    --color-paper: oklch(22% 0.012 75); --color-paper-2: oklch(18% 0.010 75); --color-paper-3: oklch(26% 0.014 75);
-    --color-rule: oklch(30% 0.012 75); --color-rule-2: oklch(42% 0.014 75); --color-field: oklch(52% 0.016 75); --color-faint: oklch(56% 0.012 250);
-    --color-muted: oklch(71% 0.012 250); --color-ink-2: oklch(85% 0.008 250); --color-ink: oklch(95% 0.006 85);
-    --color-accent: oklch(73% 0.115 232); --color-accent-2: oklch(80% 0.09 232); --color-accent-soft: oklch(30% 0.05 235);
-    --color-accent-ink: oklch(18% 0.02 240); --color-focus: oklch(76% 0.12 232);
-    --color-graphite: oklch(12% 0.010 250); --color-graphite-2: oklch(22% 0.014 250);
-    --color-pos: oklch(74% 0.12 155); --color-pos-soft: oklch(27% 0.045 155);
-    --color-neg: oklch(73% 0.13 27); --color-neg-soft: oklch(28% 0.05 27);
-    --color-warn: oklch(80% 0.11 75); --color-warn-soft: oklch(29% 0.045 75);
-    --color-info: oklch(75% 0.10 232); --color-info-soft: oklch(28% 0.04 235);
-    --color-series-2: oklch(50% 0.03 75);
-    --color-scrim: oklch(8% 0.01 250 / 0.62);
-    --shadow-card: 0 1px 2px oklch(5% 0.01 250 / 0.45), 0 6px 18px -10px oklch(5% 0.01 250 / 0.6);
-    --shadow-lift: 0 2px 4px oklch(5% 0.01 250 / 0.5), 0 14px 28px -12px oklch(5% 0.01 250 / 0.7);
-    --shadow-float: 0 2px 6px oklch(5% 0.01 250 / 0.5), 0 18px 40px -10px oklch(5% 0.01 250 / 0.65);
+    --color-paper: oklch(23.5% 0.075 266); --color-paper-2: oklch(18.5% 0.075 267); --color-paper-3: oklch(28% 0.080 265);
+    --color-rule: oklch(31% 0.070 265); --color-rule-2: oklch(42% 0.070 263); --color-field: oklch(56% 0.060 260); --color-faint: oklch(60% 0.050 258);
+    --color-muted: oklch(74% 0.040 255); --color-ink-2: oklch(87% 0.020 255); --color-ink: oklch(96.5% 0.008 255);
+    --color-accent: oklch(72% 0.150 245); --color-accent-2: oklch(80% 0.120 235); --color-accent-soft: oklch(32% 0.100 262);
+    --color-accent-ink: oklch(18% 0.070 267); --color-focus: oklch(78% 0.130 230);
+    --color-graphite: oklch(14% 0.060 268); --color-graphite-2: oklch(25% 0.090 266);
+    --color-pos: oklch(76% 0.130 155); --color-pos-soft: oklch(29% 0.060 160);
+    --color-neg: oklch(74% 0.140 25); --color-neg-soft: oklch(30% 0.070 25);
+    --color-warn: oklch(82% 0.120 80); --color-warn-soft: oklch(31% 0.060 75);
+    --color-info: oklch(76% 0.120 240); --color-info-soft: oklch(30% 0.080 255);
+    --color-series-2: oklch(62% 0.110 226);
+    --color-scrim: oklch(8% 0.04 268 / 0.62);
+    --shadow-card: 0 1px 2px oklch(6% 0.04 268 / 0.5), 0 6px 18px -10px oklch(6% 0.04 268 / 0.65);
+    --shadow-lift: 0 2px 4px oklch(6% 0.04 268 / 0.55), 0 14px 28px -12px oklch(6% 0.04 268 / 0.75);
+    --shadow-float: 0 2px 6px oklch(6% 0.04 268 / 0.55), 0 18px 40px -10px oklch(6% 0.04 268 / 0.7);
     color-scheme: dark;
 }
 
@@ -189,10 +200,7 @@ body.nav-open .side{transform:none; box-shadow:var(--shadow-float)}
 .side-h{padding:var(--space-md) var(--space-md) var(--space-sm); border-bottom:1px solid var(--color-rule)}
 .brand{display:flex; align-items:center; gap:10px; font-family:var(--font-display); font-weight:var(--display-weight); font-size:20px;
   letter-spacing:0; color:var(--color-ink); line-height:1.15}
-.brand-mark{
-  width:30px; height:30px; border-radius:var(--radius-item); display:grid; place-items:center; flex:none;
-  background:var(--color-accent); color:var(--color-accent-ink); font-size:16px; font-weight:var(--display-strong); font-family:var(--font-display);
-}
+.brand-mark{width:34px; height:34px; flex:none; display:block; border-radius:var(--radius-item)}
 .brand-sub{display:block; font-family:var(--font-body); font-size:var(--text-xs); font-weight:400; color:var(--color-muted); letter-spacing:0}
 .co{margin-top:var(--space-sm); display:flex; flex-direction:column; gap:var(--space-xs); min-width:0}
 .co-row{display:flex; align-items:center; gap:9px; min-width:0; padding:8px 10px; border-radius:var(--radius-panel);
@@ -215,21 +223,21 @@ body.nav-open .side{transform:none; box-shadow:var(--shadow-float)}
 }
 .demo-tag{color:var(--color-warn); border-color:var(--color-warn); background:var(--color-warn-soft); font-weight:600}
 
-/* แถบไอคอนหมวดหลัก — พื้นครีม ไอคอนกับชื่อสั้นใต้ไอคอน หมวดที่เลือก: ไอคอนอยู่ในแคปซูลฟ้าอ่อน ชื่อเป็นสีฟ้าเข้ม */
+/* แถบไอคอนหมวดหลัก — กรมท่าของโลโก้ ไอคอนกับชื่อสั้นใต้ไอคอน · หมวดที่เลือก: ไอคอนฟ้าไซแอนในแคปซูลกรมท่าสว่าง ชื่อสีขาว */
 .rail{display:flex; flex-direction:column; justify-content:space-between; gap:var(--space-xs); min-height:0; overflow-y:auto;
-  background:var(--color-paper-2); border-right:1px solid var(--color-rule); padding:var(--space-sm) 6px; scrollbar-width:none}
+  background:var(--color-graphite); padding:var(--space-sm) 6px; scrollbar-width:none}
 .rail-top,.rail-bot{display:flex; flex-direction:column; gap:4px}
 .rail-i{display:flex; flex-direction:column; align-items:center; gap:4px; width:100%; min-height:56px; padding:4px 2px 6px; position:relative;
-  font:inherit; font-size:11.5px; line-height:1.2; color:var(--color-ink-2); background:none; border:0; border-radius:var(--radius-item);
+  font:inherit; font-size:11.5px; line-height:1.2; color:var(--color-on-graphite-2); background:none; border:0; border-radius:var(--radius-item);
   cursor:pointer; text-align:center}
 .rail-ic{display:grid; place-items:center; width:48px; height:30px; border-radius:var(--radius-btn);
   transition:background-color var(--dur-micro) var(--ease-out)}
 .rail-i svg.i{width:20px; height:20px}
-.rail-i.on{color:var(--color-accent-2); font-weight:600}
-.rail-i.on .rail-ic{background:var(--color-accent-soft)}
-.rail-i:focus-visible{outline:2px solid var(--color-focus); outline-offset:-2px}
+.rail-i.on{color:var(--color-on-graphite); font-weight:600}
+.rail-i.on .rail-ic{background:var(--color-graphite-2); color:var(--color-accent-on-graphite)}
+.rail-i:focus-visible{outline:2px solid var(--color-accent-on-graphite); outline-offset:-2px}
 .rail-l{overflow-wrap:anywhere}
-.rail-dot{position:absolute; top:4px; right:12px; width:8px; height:8px; border-radius:50%; background:var(--color-warn); box-shadow:0 0 0 2px var(--color-paper-2)}
+.rail-dot{position:absolute; top:4px; right:12px; width:8px; height:8px; border-radius:50%; background:var(--color-warn); box-shadow:0 0 0 2px var(--color-graphite)}
 .panel{display:flex; flex-direction:column; min-width:0; min-height:0}
 .nav-t{font-family:var(--font-display); font-size:18px; font-weight:var(--display-weight); color:var(--color-ink); padding:var(--space-sm) 12px var(--space-xs)}
 .nav-gap{height:1px; background:var(--color-rule); margin:var(--space-xs) 12px}
@@ -281,13 +289,14 @@ body.nav-open .side{transform:none; box-shadow:var(--shadow-float)}
 .cmd-btn span,.cmd-btn kbd{display:none}
 .cmd-btn span{flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 .top-btn{
+  flex:none;
   display:inline-flex; align-items:center; justify-content:center; gap:6px; height:var(--ctl-h); min-width:var(--ctl-h); padding:0 14px;
   border:1px solid var(--color-rule-2); border-radius:var(--radius-btn); background:var(--color-paper); color:var(--color-ink-2);
   font:inherit; font-size:var(--text-sm); font-weight:500; cursor:pointer; white-space:nowrap;
 }
 .top-btn .lbl{display:none}
 .top-btn.primary{background:var(--color-accent); border-color:var(--color-accent); color:var(--color-accent-ink); font-weight:600}
-.periodwrap{display:flex; align-items:center; gap:8px; height:var(--ctl-h); padding:0 8px 0 12px; border:1px solid var(--color-rule-2); white-space:nowrap;
+.periodwrap{flex:none; display:flex; align-items:center; gap:8px; height:var(--ctl-h); padding:0 8px 0 12px; border:1px solid var(--color-rule-2); white-space:nowrap;
   border-radius:var(--radius-btn); font-size:var(--text-xs); color:var(--color-muted); background:var(--color-paper)}
 .periodwrap svg.i{display:none; width:16px; height:16px}
 .pw-label{display:none}
@@ -303,7 +312,9 @@ body.nav-open .side{transform:none; box-shadow:var(--shadow-float)}
 /* จอแคบ: ความหนาแน่นและโหมดสีอยู่ในหน้าตั้งค่าอยู่แล้ว ซ่อนจากแถบบนเพื่อไม่ให้ปุ่มล้นจอ */
 #densityBtn,#themeBtn,#helpBtn{display:none}
 @media (min-width: 22rem){ #helpBtn{display:inline-grid} }
-@media (min-width: 23.5rem){ #themeBtn{display:inline-grid} }
+/* จอโทรศัพท์: ปุ่มโหมดสีและปุ่มผู้ใช้อยู่ในหน้าตั้งค่า (การเข้าใช้งาน · การแสดงผล) แถบบนเหลือเฉพาะที่ใช้บ่อย */
+#userBtn{display:none}
+@media (min-width: 30rem){ #themeBtn{display:inline-grid} #userBtn:not([hidden]){display:inline-flex} }
 #main{flex:1; min-width:0; padding:var(--space-md) var(--space-sm) var(--space-2xl); width:100%; max-width:1560px}
 
 /* ---------- บริบทของหน้า: วงจรเอกสาร + ผลทางบัญชี ---------- */
@@ -471,8 +482,12 @@ tr.is-void td.num{text-decoration:line-through; text-decoration-color:var(--colo
 .void-prev{margin:0 0 14px; padding:12px 14px; border-radius:var(--radius-item); background:var(--color-paper-2); border:1px solid var(--color-rule); font-size:var(--text-sm)}
 .void-prev ul{margin:8px 0 0; padding-left:20px} .void-prev li{margin:3px 0}
 ul.plain{margin:8px 0; padding-left:20px} ul.plain li{margin:3px 0}
-/* หน้าเข้าสู่ระบบ */
-.login-w{max-width:460px; margin:8vh auto 0}
+/* หน้าเข้าสู่ระบบ — โลโก้เหนือกล่องใส่รหัส */
+.login-w{max-width:460px; margin:6vh auto 0}
+.login-brand{display:flex; flex-direction:column; align-items:center; gap:var(--space-2xs); margin-bottom:var(--space-lg); text-align:center}
+.login-brand img{width:72px; height:72px; border-radius:18px; box-shadow:var(--shadow-card)}
+.login-brand b{font-family:var(--font-display); font-weight:var(--display-weight); font-size:var(--text-xl); color:var(--color-ink); line-height:1.2}
+.login-brand span{font-size:var(--text-sm); color:var(--color-muted)}
 .chk-line{display:flex; align-items:center; gap:8px; font-size:14px; color:var(--color-ink-2); margin-top:4px; cursor:pointer}
 .chk-line input{width:18px; height:18px; accent-color:var(--color-accent)}
 #userBtn svg.i{width:16px; height:16px}
@@ -835,6 +850,11 @@ table.nb-tbl{width:100%; border-collapse:collapse; font-size:14px}
 .toast.err::before{background:var(--color-accent-ink)}
 .toast.err div{color:var(--color-accent-ink); opacity:.88}
 
+/* ขั้นตอนเป็นข้อ ๆ ในกล่องโต้ตอบ (ตั้งวิดเจ็ต iPhone) */
+ol.steps{margin:var(--space-sm) var(--space-lg) 0; padding-left:var(--space-lg); font-size:var(--text-base); line-height:1.7; color:var(--color-ink)}
+ol.steps li{margin:var(--space-2xs) 0}
+#f_widgetScript{font-size:11.5px; line-height:1.45; white-space:pre; overflow-wrap:normal}
+
 /* ---------- แถบแจ้งรุ่นใหม่ — ใต้แถบบน กลางจอ อยู่จนกว่าจะกดรีเฟรช ---------- */
 .upd-bar{position:fixed; top:calc(var(--top-h) + var(--space-xs)); left:50%; transform:translateX(-50%); z-index:var(--z-toast);
   display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:var(--space-xs) var(--space-md);
@@ -1057,24 +1077,25 @@ button.st-btn:focus-visible{outline:2px solid var(--color-focus); outline-offset
   .dash-2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .kpis.dash{grid-template-columns:repeat(3,minmax(0,1fr))}
   .pop-box{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .sync-tag{display:inline}
+  /* สถานะบันทึก: กำลังบันทึก/ผิดพลาดเห็นเสมอ · "บันทึกแล้ว" เห็นเฉพาะจอกว้าง ไม่เบียดปุ่มบนแถบบน */
+  .sync-tag{display:inline; flex:none}
+  .sync-tag.saved{display:none}
 }
 @media (min-width: 74rem){
-  .cmd-btn{width:min(360px,30vw); justify-content:flex-start; padding:0 8px 0 11px}
+  .cmd-btn{width:clamp(200px, 22vw, 340px); justify-content:flex-start; padding:0 8px 0 11px}
   .cmd-btn span,.cmd-btn kbd{display:inline}
   .periodwrap svg.i{display:block}
 }
 @media (min-width: 85rem){ .pw-label{display:inline} }
+@media (min-width: 96rem){ .sync-tag.saved{display:inline} }
 
 /* hover เฉพาะเครื่องที่ชี้ได้จริง — จอสัมผัสไม่ค้างสถานะ */
 @media (hover: hover){
   button.st-btn:hover{border-color:currentColor}
   .nav-gh:hover,.nav-i:hover,.nav-s:hover{background:var(--color-paper-3); color:var(--color-ink)}
   .nav-i.on:hover{background:var(--color-accent-soft); color:var(--color-accent-2)}
-  .rail-i:hover .rail-ic{background:var(--color-paper-3)}
-  .rail-i.on:hover .rail-ic{background:var(--color-accent-soft)}
-  .rail-i:hover{color:var(--color-ink)}
-  .rail-i.on:hover{color:var(--color-accent-2)}
+  .rail-i:hover .rail-ic{background:var(--color-graphite-2)}
+  .rail-i:hover{color:var(--color-on-graphite)}
   .add-co:hover{border-color:var(--color-ink-2); color:var(--color-ink)}
   .cmd-btn:hover{border-color:var(--color-ink-2); color:var(--color-ink-2)}
   .top-btn:hover,.icon-btn:hover{background:var(--color-paper-2); border-color:var(--color-ink-2); color:var(--color-ink)}
@@ -1143,7 +1164,7 @@ button.st-btn:focus-visible{outline:2px solid var(--color-focus); outline-offset
     <nav class="rail" id="rail" aria-label="หมวดหลัก"></nav>
     <div class="panel">
       <div class="side-h">
-        <div class="brand"><span class="brand-mark" aria-hidden="true">F</span><div>Financii<span class="brand-sub">ระบบบัญชีไทย</span></div></div>
+        <div class="brand"><img class="brand-mark" src="icons/mark-128.png" alt="" width="34" height="34"><div>Financii<span class="brand-sub">ระบบบัญชีไทย</span></div></div>
         <div class="co" id="coName"></div>
       </div>
       <nav id="nav" aria-label="หน้าในหมวด"></nav>

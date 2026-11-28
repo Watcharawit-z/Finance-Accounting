@@ -1,5 +1,27 @@
 [
   {
+    "date": "2026-11-28",
+    "scope": "app",
+    "verb": "redesign (palette)",
+    "target": "webapp/shell.html tokens + rail + logo",
+    "design_system": "webapp/design.md",
+    "genre": "playful",
+    "macrostructure": "Index-First",
+    "theme": "custom",
+    "theme_axes": "light / rounded-sans / cool",
+    "vibe": "สีโลโก้ กรมท่า น้ำเงินสด เป็นมิตร โค้งมน",
+    "nav": "icon rail (navy, logo colour) + page column + bordered top bar",
+    "footer": "none (app)",
+    "enrichment": "none",
+    "fonts": [
+      "Mitr",
+      "Noto Sans Thai Looped",
+      "IBM Plex Mono"
+    ],
+    "brief": "Owner supplied the Financii logo (navy + blue/cyan gradient F mark); whole app re-coloured to it, logo used for app/home-screen icons",
+    "critique": "P4 H5 E4 S4 R4 V4"
+  },
+  {
     "date": "2026-11-13",
     "scope": "app",
     "verb": "redesign",

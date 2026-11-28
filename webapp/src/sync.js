@@ -209,7 +209,8 @@ function syncSave() {
 
 function syncPasscodeScreen(wrong) {
   const noTeam = SYNC.teamPassSet === false;
-  return '<div class="login-w">' + card({
+  return '<div class="login-w"><div class="login-brand"><img src="icons/mark-128.png" alt="" width="72" height="72">'
+    + '<b>Financii</b><span>ระบบบัญชีไทย</span></div>' + card({
     title:'เข้าสู่ระบบ',
     sub:'ใส่รหัสผ่านของคุณ — ทีมบัญชีใช้รหัสทีม เจ้าของใช้รหัสเจ้าของ',
     body:'<div class="flds">'

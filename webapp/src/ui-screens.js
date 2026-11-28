@@ -2257,7 +2257,8 @@ function scSettings() {
     + numberingCard()
     + docDefaultsCard()
     + inventoryMethodCard()
-    + accessCard();
+    + accessCard()
+    + widgetCard();
 }
 
 const SCREENS = {
