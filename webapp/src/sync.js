@@ -13,6 +13,9 @@ const SYNC = {
   role: null,             // staff | owner — เซิร์ฟเวอร์บอกตามรหัสที่ใช้เข้า (ui-owner.js)
   ownerLogin: false,      // เซิร์ฟเวอร์ตั้งรหัสเจ้าของไว้
   ingest: false,          // เซิร์ฟเวอร์รับค่าแอดจากระบบอื่นได้ (ตั้ง APP_INGEST_KEY แล้ว)
+  build: '',              // รุ่นของหน้าเว็บที่โหลดมา · newBuild = รุ่นใหม่ที่เจอบนเซิร์ฟเวอร์ (แถบให้รีเฟรช)
+  newBuild: '',
+  buildWatch: null,
   status: 'idle',         // idle | saving | saved | error | conflict | locked
   message: '',
   pending: false,
@@ -83,10 +86,45 @@ async function syncConfig() {
     SYNC.needsPasscode = Boolean(c.needsPasscode);
     SYNC.ownerLogin = Boolean(c.ownerLogin);
     SYNC.teamPassSet = c.teamPassSet !== false;
+    if (c.build && !SYNC.build) SYNC.build = c.build;   // รุ่นของหน้าเว็บที่โหลดมาตอนเปิด
     return SYNC.mode === 'server';
   } catch (e) {
     return false;                       // เปิดจากไฟล์ในเครื่อง ไม่มีเซิร์ฟเวอร์
   }
+}
+
+/* ---------- รุ่นใหม่ขึ้นเซิร์ฟเวอร์ระหว่างที่เปิดหน้าค้างไว้ ----------
+   หน้าที่เปิดค้างไว้ยังรันโค้ดรุ่นเก่าต่อจนกว่าจะรีเฟรช (เคยทำให้กดลบบริษัทไม่ได้ ทั้งที่แก้บนเซิร์ฟเวอร์แล้ว)
+   ตรวจทุก 5 นาทีและทุกครั้งที่กลับมาที่แท็บนี้ เจอรุ่นใหม่ขึ้นแถบให้กดรีเฟรช — ไม่รีเฟรชเอง กันงานที่กรอกค้างหาย */
+const BUILD_CHECK_MS = 5 * 60 * 1000;
+async function checkBuild() {
+  if (!SYNC.build || SYNC.newBuild) return false;
+  try {
+    const r = await fetch('/api/config', { cache: 'no-store' });
+    if (!r.ok) return false;
+    const c = await r.json();
+    if (!c.build || c.build === SYNC.build) return false;
+    SYNC.newBuild = c.build;
+    showUpdateBar();
+    return true;
+  } catch (e) { return false; }
+}
+function showUpdateBar() {
+  let el = document.getElementById('updBar');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updBar';
+    el.className = 'upd-bar';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.innerHTML = '<span>ระบบมีรุ่นใหม่แล้ว — รีเฟรชหน้าเพื่อใช้รุ่นล่าสุด</span>'
+    + '<button class="btn primary" data-act="app:reload">รีเฟรชตอนนี้</button>';
+}
+function watchBuild() {
+  if (SYNC.buildWatch || !SYNC.build) return;
+  SYNC.buildWatch = setInterval(checkBuild, BUILD_CHECK_MS);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkBuild(); });
 }
 
 /** ดึงข้อมูลจากเซิร์ฟเวอร์ — คืน 'ok' | 'empty' | 'locked' | 'error' */

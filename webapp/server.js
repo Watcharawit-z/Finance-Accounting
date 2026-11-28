@@ -96,6 +96,7 @@ async function api(req, res, url, query) {
       teamPassSet: teamPassSet(),
       book: store.DEFAULT_BOOK,
       multiCompany: true,
+      build: etag.slice(1, -1),          // รุ่นของหน้าเว็บ — หน้าที่เปิดค้างไว้ใช้เทียบว่ามีรุ่นใหม่ขึ้นแล้วหรือยัง
     });
   }
   if (!store.enabled()) {

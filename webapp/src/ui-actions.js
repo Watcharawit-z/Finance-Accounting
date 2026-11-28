@@ -3188,6 +3188,16 @@ function runImportPackage(pkg, ack) {
   });
 }
 
+/* รีเฟรชไปใช้รุ่นใหม่ — ส่งสิ่งที่ยังไม่ได้บันทึกขึ้นเซิร์ฟเวอร์ให้เสร็จก่อน */
+EXTRA_DISPATCH.push(function (head, rest) {
+  if (head !== 'app' || rest[0] !== 'reload') return false;
+  (async function () {
+    if (SYNC.mode === 'server' && SYNC.pending) { clearTimeout(SYNC.timer); await syncPush(); }
+    location.reload();
+  })();
+  return true;
+});
+
 /* ---------- เริ่มระบบ ---------- */
 async function boot() {
   applyTheme(lsGet(THEME_KEY));
@@ -3197,6 +3207,7 @@ async function boot() {
   bindTableEvents();
   bindPeekEvents();
   const onServer = await syncConfig();
+  if (onServer) watchBuild();
 
   if (onServer) {
     SYNC.passcode = passLoad();

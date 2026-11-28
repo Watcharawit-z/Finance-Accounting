@@ -835,6 +835,13 @@ table.nb-tbl{width:100%; border-collapse:collapse; font-size:14px}
 .toast.err::before{background:var(--color-accent-ink)}
 .toast.err div{color:var(--color-accent-ink); opacity:.88}
 
+/* ---------- แถบแจ้งรุ่นใหม่ — ใต้แถบบน กลางจอ อยู่จนกว่าจะกดรีเฟรช ---------- */
+.upd-bar{position:fixed; top:calc(var(--top-h) + var(--space-xs)); left:50%; transform:translateX(-50%); z-index:var(--z-toast);
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:var(--space-xs) var(--space-md);
+  width:max-content; max-width:calc(100vw - var(--space-lg)); padding:var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+  border-radius:var(--radius-panel); background:var(--color-graphite); color:var(--color-on-graphite); box-shadow:var(--shadow-float);
+  font-size:var(--text-sm)}
+
 /* ---------- กล่องโต้ตอบ ---------- */
 #modal{position:fixed; inset:0; z-index:var(--z-modal); display:none; align-items:flex-start; justify-content:center;
   background:var(--color-scrim); padding:4dvh var(--space-sm); overflow-y:auto}

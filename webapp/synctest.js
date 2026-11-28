@@ -288,6 +288,20 @@ function startServer(env, port) {
     badPurge.status === 409 && goodPurge.status === 200 && histLeft === 0 && histMain > 0
     && (await (await fetch(base + '/api/trash', { headers: H })).json()).items.length === 0);
 
+  console.log('\n[10] หน้าที่เปิดค้างไว้รู้ว่ามีรุ่นใหม่ขึ้นเซิร์ฟเวอร์แล้ว');
+  const build0 = await A.evaluate(() => SYNC.build);
+  const sameBuild = await A.evaluate(() => checkBuild());
+  ok('รุ่นเดียวกับเซิร์ฟเวอร์ ไม่ขึ้นแถบรุ่นใหม่', /^[0-9a-f]{16}$/.test(build0) && sameBuild === false
+    && await A.evaluate(() => !document.getElementById('updBar')), build0);
+  await A.evaluate(() => { SYNC.build = 'รุ่นเก่าที่เปิดค้างไว้'; });
+  const found = await A.evaluate(() => checkBuild());
+  const barTxt = await A.evaluate(() => (document.getElementById('updBar') || {}).textContent || '');
+  ok('★ เซิร์ฟเวอร์มีรุ่นใหม่ หน้าที่เปิดค้างไว้ขึ้นแถบให้รีเฟรช (เคยกดลบบริษัทด้วยโค้ดเก่าไม่ได้)', found === true && /รุ่นใหม่/.test(barTxt), barTxt);
+  await Promise.all([A.waitForNavigation(), A.click('#updBar [data-act="app:reload"]')]);
+  await A.waitForTimeout(1500);
+  ok('กดรีเฟรชตอนนี้แล้วโหลดรุ่นล่าสุด แถบหายไป ยังเข้าระบบอยู่', await A.evaluate(() =>
+    !document.getElementById('updBar') && SYNC.build.length === 16 && SYNC.status !== 'locked'));
+
   ok('ไม่มีข้อผิดพลาดในคอนโซลของทั้งสองเครื่อง', errs.length === 0, errs.slice(0, 2).join(' | '));
 
   await browser.close();
