@@ -18,7 +18,7 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     const { Client } = require('pg');
     const c = new Client({ connectionString: DB_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_ad_spend');
+    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales');
     await c.end();
   }
   const PORT = 3917;
@@ -97,6 +97,38 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     const o1 = await call('/api/ads?book=default&from=2026-11-05&to=2026-11-05', as('เจ้าของ9999'));
     const o2 = await call('/api/ads?book=shop2&from=2026-11-05&to=2026-11-05', as('เจ้าของ9999'));
     ok('ระบุสมุด (บริษัท) ได้ ค่าแอดแยกตามบริษัท', other.body.book === 'shop2' && o1.body.items.length === 0 && o2.body.items.length === 1);
+
+    console.log('\n[3b] SellerHub ส่งยอดขายรายร้านเข้ามา (เห็นเฉพาะเจ้าของ)');
+    const K = { 'x-api-key': 'key-abc-123', 'content-type': 'application/json' };
+    const sbody = JSON.stringify({ source: 'sellerhub', items: [
+      { date: '2026-11-03', shop: 'TikTok ร้าน A', gmv: 12500, orders: 42, received: 10120.75, cogs: '4,300', pending: 3 },
+      { date: '2026-11-04', shop: 'TikTok ร้าน A', gmv: '800.5', orders: 2, received: -35.5 }] });
+    ok('ไม่มีกุญแจ → 401', (await call('/api/ingest/sales', { method: 'POST', body: sbody })).status === 401);
+    ok('รหัสเจ้าของใช้แทนกุญแจไม่ได้', (await call('/api/ingest/sales', { method: 'POST', body: sbody, headers: { 'x-passcode': b64('เจ้าของ9999') } })).status === 401);
+    const sIng = await call('/api/ingest/sales', { method: 'POST', body: sbody, headers: K });
+    ok('★ กุญแจถูก บันทึกยอดขายได้ 2 แถว', sIng.status === 200 && sIng.body.saved === 2 && sIng.body.book === 'default', JSON.stringify(sIng.body));
+    const sOwn = await call('/api/sales?from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'));
+    const s3 = sOwn.body.items && sOwn.body.items[0];
+    ok('★ เจ้าของอ่านได้ ยอดเป็นทศนิยม 2 ตำแหน่ง จำนวนเป็นตัวเลข ช่องที่ไม่ส่งเป็นศูนย์', sOwn.status === 200 && sOwn.body.items.length === 2
+      && s3.gmv === '12500.00' && s3.orders === 42 && s3.received === '10120.75' && s3.cogs === '4300.00' && s3.pending === 3
+      && sOwn.body.items[1].cogs === '0.00' && sOwn.body.items[1].received === '-35.50' && s3.source === 'sellerhub', JSON.stringify(sOwn.body.items));
+    const sStaff = await call('/api/sales?from=2026-11-01&to=2026-11-30', as('ร่วม1234'));
+    ok('★ รหัสร่วมอ่านยอดขายจาก SellerHub ไม่ได้ (403 ข้อมูลไม่ออกจากเซิร์ฟเวอร์)', sStaff.status === 403 && !sStaff.body.items);
+    ok('★ สมุดบัญชีที่รหัสร่วมได้รับไม่มียอดขายจาก SellerHub', JSON.stringify((await call('/api/state', as('ร่วม1234'))).body).indexOf('10120.75') < 0);
+    await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-03', shop: 'TikTok ร้าน A', gmv: 12500, orders: 42, received: 10300, cogs: 4300, pending: 0 }] }) });
+    const sAgain = await call('/api/sales?from=2026-11-03&to=2026-11-03', as('เจ้าของ9999'));
+    ok('★ ส่งวันเดิมซ้ำ = แทนที่ (เงินที่ได้รับเปลี่ยนเมื่อ TikTok ปิดยอด) ไม่ซ้ำแถว', sAgain.body.items.length === 1
+      && sAgain.body.items[0].received === '10300.00' && sAgain.body.items[0].pending === 0, JSON.stringify(sAgain.body.items));
+    const sBad = await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-10', shop: 'A', gmv: 10 }, { date: '2026-11-11', shop: 'A', gmv: 5, orders: 1.5 }] }) });
+    ok('★ แถวผิดแถวเดียว ไม่รับทั้งชุด บอกแถวที่ผิด', sBad.status === 400 && /แถวที่ 2/.test(sBad.body.error.message)
+      && (await call('/api/sales?from=2026-11-10&to=2026-11-10', as('เจ้าของ9999'))).body.items.length === 0, sBad.body.error.message);
+    ok('ไม่ส่งยอดขาย (gmv) ไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-12', shop: 'A', orders: 3 }] }) })).status === 400);
+    ok('ยอดขายติดลบไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-12', shop: 'A', gmv: -1 }] }) })).status === 400);
+    ok('/api/sales ใช้ GET อย่างเดียว', (await call('/api/sales', as('เจ้าของ9999', { method: 'PUT', body: '{}' }))).status === 405);
   } finally {
     srv.kill();
   }
@@ -114,6 +146,8 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     ok('★ ตั้งรหัสเจ้าของซ้ำกับรหัสร่วม ทุกคนเป็น staff และเซิร์ฟเวอร์เตือน', r.role === 'staff' && r.ownerLogin === false && /ซ้ำกับ APP_PASSCODE/.test(log2), r.role);
     const ing = await fetch('http://127.0.0.1:' + (PORT + 1) + '/api/ingest/ad-spend', { method: 'POST', body: '{}' });
     ok('ไม่ตั้ง APP_INGEST_KEY → ช่องทางรับข้อมูลปิด (403)', ing.status === 403);
+    const ing2 = await fetch('http://127.0.0.1:' + (PORT + 1) + '/api/ingest/sales', { method: 'POST', body: '{}' });
+    ok('ช่องรับยอดขายก็ปิดด้วย (403)', ing2.status === 403);
   } finally { srv2.kill(); }
 
   console.log('\n[5] ตั้งแค่รหัสเจ้าของ (ไม่มี APP_PASSCODE) → ต้องใส่รหัสเสมอ · เจ้าของตั้งรหัสทีมบัญชีในแอป');

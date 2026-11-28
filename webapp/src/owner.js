@@ -63,3 +63,53 @@ function adsCompare(from, to, ads, shops) {
   t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
   return { from, to, rows, totals: t };
 }
+
+/* ===================================================================
+   ยอดขายจาก SellerHub เทียบค่าแอด รายวัน แยกร้าน — ตัวเลขของร้านตามที่ TikTok รายงาน ไม่ได้มาจากบัญชี
+   ยอดขาย       gmv ตาม TikTok (รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน)
+   เงินที่ได้รับ  หลังหักค่าธรรมเนียมแพลตฟอร์ม (ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ)
+   กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด (สูตรเดียวกับกำไรสุทธิของ SellerHub)
+   =================================================================== */
+
+/** ร้านทั้งหมดที่มีค่าแอดหรือยอดขาย เรียงตามชื่อ */
+const ownerShops = (ads, sales) => Array.from(new Set((ads || []).map((a) => a.shop).concat((sales || []).map((x) => x.shop)))).sort();
+
+/** sales = [{ date, shop, gmv, orders, received, cogs, pending }] · ads = [{ date, shop, amount }] · shops ว่าง = ทุกร้าน */
+function shopSalesCompare(from, to, sales, ads, shops) {
+  const pick = shops && shops.length ? new Set(shops) : null;
+  const inRange = (x) => x.date >= from && x.date <= to && (!pick || pick.has(x.shop));
+  const out = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    out[d] = { date: d, gmv: 0, orders: 0, received: 0, cogs: 0, pending: 0, ad: 0 };
+  }
+  (sales || []).forEach(function (x) {
+    if (!inRange(x) || !out[x.date]) return;
+    const r = out[x.date];
+    r.gmv += M(String(x.gmv));
+    r.received += M(String(x.received || 0));
+    r.cogs += M(String(x.cogs || 0));
+    r.orders += Number(x.orders) || 0;
+    r.pending += Number(x.pending) || 0;
+  });
+  (ads || []).forEach(function (a) {
+    if (!inRange(a) || !out[a.date]) return;
+    out[a.date].ad += M(String(a.amount));
+  });
+  const ratio = (a, b) => (b ? a / b : null);
+  const rows = Object.keys(out).sort().map(function (d) {
+    const r = out[d];
+    r.gross = r.received - r.cogs;
+    r.net = r.gross - r.ad;
+    r.roas = ratio(r.gmv, r.ad);
+    r.adShare = ratio(r.ad, r.gmv);
+    return r;
+  });
+  const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
+  const t = { gmv: sum('gmv'), orders: sum('orders'), received: sum('received'), cogs: sum('cogs'), pending: sum('pending'),
+    gross: sum('gross'), ad: sum('ad'), net: sum('net') };
+  t.roas = ratio(t.gmv, t.ad);
+  t.adShare = ratio(t.ad, t.gmv);
+  t.take = ratio(t.received, t.gmv);
+  t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
+  return { from, to, rows, totals: t };
+}

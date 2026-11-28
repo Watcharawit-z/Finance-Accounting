@@ -92,7 +92,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const { Client } = require('pg');
     const c = new Client({ connectionString: process.env.DATABASE_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend');
+    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend, financii_shop_sales');
     await c.end();
     const PORT = 3931;
     const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
@@ -141,7 +141,39 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const ow = await p.evaluate(() => ({ nav: Array.from(document.querySelectorAll('#nav .nav-i')).some((e) => /ค่าแอด/.test(e.textContent)),
         list: document.getElementById('main').textContent }));
       ok('★ เข้าด้วยรหัสเจ้าของ: มีเมนู เห็นค่าแอดที่ SellerHub ส่งมา 1,234.50', ow.nav && /1,234\.50/.test(ow.list) && /SellerHub/.test(ow.list));
-      ok('การ์ดเชื่อม SellerHub บอกที่อยู่ส่งข้อมูลและสมุดบัญชี', /\/api\/ingest\/ad-spend/.test(ow.list) && /เปิดรับข้อมูลแล้ว/.test(ow.list));
+      ok('การ์ดเชื่อม SellerHub บอกที่อยู่ส่งข้อมูลและสมุดบัญชี', /\/api\/ingest\/ad-spend/.test(ow.list) && /\/api\/ingest\/sales/.test(ow.list)
+        && /เปิดรับข้อมูลแล้ว/.test(ow.list));
+      ok('ยังไม่มียอดขายจาก SellerHub → ใช้ยอดตามบัญชี ไม่มีปุ่มสลับ', await p.evaluate(() => !document.querySelector('#main [data-act="ownbasis:books"]')
+        && /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)));
+      /* SellerHub ส่งยอดขายสองร้าน · ค่าแอดร้าน A 1,234.50 (ส่งไว้ข้างบน) */
+      const sIng = await fetch(base + 'api/ingest/sales', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
+        body: JSON.stringify({ source: 'sellerhub', items: [
+          { date: '2026-07-10', shop: 'TikTok ร้าน A', gmv: 10000, orders: 40, received: 8000, cogs: 3000, pending: 2 },
+          { date: '2026-07-10', shop: 'TikTok ร้าน B', gmv: 4000, orders: 10, received: 3000, cogs: 1000 }] }) });
+      ok('SellerHub ส่งยอดขายเข้ามาด้วยกุญแจได้', sIng.status === 200);
+      await p.click('#main [data-act="owner:reload"]');
+      await p.waitForFunction(() => OWNER.sales.length === 2, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const shRow = () => p.evaluate(() => { const tr = Array.from(document.querySelectorAll('#main table.dt tbody tr')).find((x) => /10\/07\/2569/.test(x.textContent));
+        return tr ? Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim()) : null; });
+      const sh1 = await shRow();
+      /* ทุกร้าน: ยอดขาย 14,000 · 50 ออร์เดอร์ · ได้รับ 11,000 · ต้นทุน 4,000 · ค่าแอด 1,234.50 · สุทธิ 5,765.50 · ROAS 11.34 */
+      ok('★ มียอดขายจาก SellerHub → หน้านี้ใช้ยอดนั้นเลย: 10 ก.ค. ขาย 14,000 · 50 ออร์เดอร์ · ได้รับ 11,000 · ต้นทุน 4,000 · ค่าแอด 1,234.50 · กำไร 5,765.50',
+        sh1 && sh1[1] === '14,000.00' && sh1[2] === '50' && sh1[3] === '11,000.00' && sh1[4] === '4,000.00' && sh1[5] === '1,234.50'
+        && sh1[6] === '5,765.50' && sh1[7] === '11.34 เท่า', JSON.stringify(sh1));
+      const kSH = await p.evaluate(() => document.getElementById('main').textContent);
+      ok('บอกว่ายอดมาจาก SellerHub และมีออร์เดอร์ที่รอค่าธรรมเนียม 2 ออร์เดอร์', /ยอดขายจาก SellerHub/.test(kSH) && /2 ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียม/.test(kSH));
+      await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok ร้าน B') + '"]');
+      await p.waitForTimeout(150);
+      const shB = await shRow();
+      ok('★ เลือกร้าน B: ยอดขาย 4,000 ไม่มีค่าแอด (ค่าแอดเป็นของร้าน A) กำไร 2,000', shB && shB[1] === '4,000.00' && shB[5] === '—' && shB[6] === '2,000.00', JSON.stringify(shB));
+      await p.click('#main [data-act="ownshop:"]');
+      await p.click('#main [data-act="ownbasis:books"]');
+      await p.waitForTimeout(150);
+      ok('★ สลับไปยอดขายตามบัญชีได้ (สมุดว่าง ยอดขาย 0 ค่าแอดยังอยู่)', await p.evaluate(() => /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)
+        && /1,234\.50/.test(document.querySelector('#main .kpis').textContent)));
+      await p.click('#main [data-act="ownbasis:sellerhub"]');
+      await p.waitForTimeout(150);
       await p.click('#main [data-act="owner:logout"]');
       await p.waitForSelector('[name="passcode"]', { timeout: 10000 });
       ok('★ ออกจากระบบแล้วเบราว์เซอร์ลืมรหัส กลับมาหน้าใส่รหัสผ่าน', await p.evaluate(() => !localStorage.getItem('financii.pass.v2')
