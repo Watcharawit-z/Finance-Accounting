@@ -98,6 +98,27 @@ async function init() {
         updated_at  timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (book, shop, day)
       )`);
+    /* ยอดขายรายวันที่ SellerHub ส่งมา (ข้อมูลของเจ้าของ เหมือนค่าแอด) — ตัวเลขของร้านตามที่ TikTok รายงาน ไม่ใช่รายการบัญชี
+       จึงไม่อยู่ในสมุดบัญชี และไม่ส่งให้รหัสร่วม · หนึ่งแถว = ร้านหนึ่งร้าน หนึ่งวัน (เวลาไทย) ส่งซ้ำ = แทนที่
+       gmv       ยอดขายตาม TikTok (รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน)
+       orders    จำนวนออร์เดอร์ในยอดขายนั้น
+       received  เงินที่ร้านได้รับหลังหักค่าธรรมเนียมแพลตฟอร์ม (ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ)
+       cogs      ต้นทุนสินค้าตามที่ตั้งไว้ใน SellerHub
+       pending   ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียมมา — อยู่ในยอดขาย แต่ยังไม่อยู่ในเงินที่ได้รับ */
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS financii_shop_sales (
+        book        text NOT NULL,
+        shop        text NOT NULL,
+        day         date NOT NULL,
+        gmv         numeric(16,2) NOT NULL,
+        orders      integer NOT NULL DEFAULT 0,
+        received    numeric(16,2) NOT NULL DEFAULT 0,
+        cogs        numeric(16,2) NOT NULL DEFAULT 0,
+        pending     integer NOT NULL DEFAULT 0,
+        source      text NOT NULL DEFAULT 'sellerhub',
+        updated_at  timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (book, shop, day)
+      )`);
   });
   return true;
 }
@@ -353,6 +374,80 @@ async function adsUpsert(book, items, source, allowDelete) {
   });
 }
 
+/* ---------- ยอดขายรายวันจาก SellerHub ---------- */
+/** ตรวจรายการยอดขายก่อนเขียน — ผิดแถวเดียวไม่รับทั้งชุด บอกแถวและช่องที่ผิด (ระบบอื่นลบแถวไม่ได้) */
+function cleanSalesItems(items) {
+  if (!Array.isArray(items) || !items.length) throw fail('BAD_BODY', 'ต้องส่ง items เป็นรายการอย่างน้อย 1 แถว');
+  if (items.length > MAX_AD_ITEMS) throw fail('TOO_MANY', 'ส่งได้ครั้งละไม่เกิน ' + MAX_AD_ITEMS + ' แถว');
+  return items.map(function (x, i) {
+    const row = 'แถวที่ ' + (i + 1) + ': ';
+    const day = String((x && (x.date || x.day)) || '');
+    const d = new Date(day + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || isNaN(d) || d.toISOString().slice(0, 10) !== day) {
+      throw fail('BAD_DATE', row + 'วันที่ต้องเป็น YYYY-MM-DD');
+    }
+    const shop = String((x && x.shop) || '').trim().slice(0, 80) || 'ไม่ระบุร้าน';
+    /* ยอดเงิน: gmv และ cogs ติดลบไม่ได้ · received ติดลบได้ (วันที่ค่าธรรมเนียมและเงินคืนมากกว่ายอดที่ได้รับ) */
+    const money = function (k, label, neg, need) {
+      const raw = x ? x[k] : undefined;
+      if ((raw === undefined || raw === null || raw === '') && !need) return 0;
+      const n = typeof raw === 'number' ? raw : Number(String(raw === undefined || raw === null ? '' : raw).replace(/,/g, '').trim());
+      if (raw === undefined || raw === null || raw === '' || !isFinite(n) || (!neg && n < 0) || Math.abs(n) > 9999999999) {
+        throw fail('BAD_AMOUNT', row + label + ' ต้องเป็นตัวเลข' + (neg ? '' : 'ตั้งแต่ 0 ขึ้นไป'));
+      }
+      return Math.round(n * 100) / 100;
+    };
+    const count = function (k, label) {
+      const raw = x ? x[k] : undefined;
+      if (raw === undefined || raw === null || raw === '') return 0;
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 100000000) throw fail('BAD_COUNT', row + label + ' ต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
+      return n;
+    };
+    return { day, shop, gmv: money('gmv', 'ยอดขาย (gmv)', false, true), orders: count('orders', 'จำนวนออร์เดอร์ (orders)'),
+      received: money('received', 'เงินที่ได้รับ (received)', true, false), cogs: money('cogs', 'ต้นทุนสินค้า (cogs)', false, false),
+      pending: count('pending', 'ออร์เดอร์ที่รอค่าธรรมเนียม (pending)') };
+  });
+}
+/** ยอดขายจาก SellerHub ของสมุดเล่มหนึ่ง ช่วงวันที่ที่ขอ (รวมทั้งสองวัน) */
+async function salesList(book, from, to) {
+  return withClient(async function (c) {
+    const r = await c.query(`
+      SELECT shop, to_char(day, 'YYYY-MM-DD') AS day, gmv::text AS gmv, orders, received::text AS received,
+             cogs::text AS cogs, pending, source, updated_at
+        FROM financii_shop_sales
+       WHERE book = $1 AND ($2::date IS NULL OR day >= $2::date) AND ($3::date IS NULL OR day <= $3::date)
+       ORDER BY day, shop`, [book, from || null, to || null]);
+    return r.rows.map((x) => ({ date: x.day, shop: x.shop, gmv: x.gmv, orders: Number(x.orders), received: x.received,
+      cogs: x.cogs, pending: Number(x.pending), source: x.source, updatedAt: x.updated_at }));
+  });
+}
+/** เขียนยอดขายทีละหลายแถวในรายการเดียว — ส่งวันเดิมของร้านเดิมซ้ำ = แทนที่ (เงินที่ได้รับเปลี่ยนตามที่ TikTok ปิดยอด) */
+async function salesUpsert(book, items, source) {
+  if (!validBook(book)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
+  const rows = cleanSalesItems(items);
+  const src = String(source || 'sellerhub').slice(0, 40);
+  return withClient(async function (c) {
+    await c.query('BEGIN');
+    try {
+      for (const x of rows) {
+        await c.query(`
+          INSERT INTO financii_shop_sales (book, shop, day, gmv, orders, received, cogs, pending, source, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+          ON CONFLICT (book, shop, day) DO UPDATE
+            SET gmv = EXCLUDED.gmv, orders = EXCLUDED.orders, received = EXCLUDED.received, cogs = EXCLUDED.cogs,
+                pending = EXCLUDED.pending, source = EXCLUDED.source, updated_at = now()`,
+          [book, x.shop, x.day, x.gmv.toFixed(2), x.orders, x.received.toFixed(2), x.cogs.toFixed(2), x.pending, src]);
+      }
+      await c.query('COMMIT');
+      return { saved: rows.length };
+    } catch (e) {
+      try { await c.query('ROLLBACK'); } catch (_) { /* ปิดไปแล้ว */ }
+      throw e;
+    }
+  });
+}
+
 async function healthy() {
   if (!enabled()) return false;
   try { await withClient((c) => c.query('SELECT 1')); return true; }
@@ -360,4 +455,4 @@ async function healthy() {
 }
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
-  adsList, adsUpsert, cleanAdItems, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

@@ -120,9 +120,14 @@ async function api(req, res, url, query) {
     return json(res, 404, { error: { code: 'NO_SERVER_STORAGE',
       message: 'บริการนี้ยังไม่ได้ต่อฐานข้อมูล ข้อมูลถูกเก็บในเบราว์เซอร์' } });
   }
-  /* ระบบอื่นส่งค่าแอดรายวันเข้ามา — ใช้กุญแจ ไม่ใช้รหัสผ่าน
-     POST /api/ingest/ad-spend { book?, source?, items: [{ date: "YYYY-MM-DD", shop, amount }] } */
-  if (url === '/api/ingest/ad-spend') {
+  /* ระบบอื่นส่งข้อมูลรายวันเข้ามา — ใช้กุญแจ ไม่ใช้รหัสผ่าน (ข้อมูลของเจ้าของ เก็บแยกจากสมุดบัญชี)
+     POST /api/ingest/ad-spend { book?, source?, items: [{ date: "YYYY-MM-DD", shop, amount }] }
+     POST /api/ingest/sales    { book?, source?, items: [{ date, shop, gmv, orders?, received?, cogs?, pending? }] } — ยอดขายจาก SellerHub */
+  const INGEST = {
+    '/api/ingest/ad-spend': (b, items, src) => store.adsUpsert(b, items, src || 'ingest', false),
+    '/api/ingest/sales': (b, items, src) => store.salesUpsert(b, items, src || 'sellerhub'),
+  };
+  if (INGEST[url]) {
     if (!INGEST_KEY) {
       return json(res, 403, { error: { code: 'INGEST_DISABLED', message: 'ยังไม่ได้ตั้งกุญแจ APP_INGEST_KEY ที่เซิร์ฟเวอร์' } });
     }
@@ -134,7 +139,7 @@ async function api(req, res, url, query) {
     const target = (body && body.book) || query.get('book') || store.DEFAULT_BOOK;
     if (!store.validBook(target)) return json(res, 400, { error: { code: 'BAD_BOOK', message: 'รหัสสมุดไม่ถูกต้อง' } });
     try {
-      const r = await store.adsUpsert(target, body && body.items, (body && body.source) || 'ingest', false);
+      const r = await INGEST[url](target, body && body.items, body && body.source);
       return json(res, 200, Object.assign({ ok: true, book: target }, r));
     } catch (e) {
       if (e.code) return json(res, 400, { error: { code: e.code, message: e.message } });
@@ -236,6 +241,14 @@ async function api(req, res, url, query) {
       }
     }
     return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
+  }
+
+  /* ยอดขายรายวันที่ SellerHub ส่งมา — เฉพาะรหัสเจ้าของ เหมือนค่าแอด (อ่านอย่างเดียว แก้ได้ที่ SellerHub) */
+  if (url === '/api/sales') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
+    if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
+    const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+    return json(res, 200, { book, items: await store.salesList(book, day('from'), day('to')) });
   }
 
   if (url === '/api/books' && req.method === 'GET') {
@@ -357,7 +370,7 @@ store.init()
       console.log('Financii — พอร์ต ' + PORT + ' · เก็บข้อมูล: '
         + (on ? 'ฐานข้อมูลบนเซิร์ฟเวอร์ · รองรับหลายบริษัท' : 'เบราว์เซอร์ของผู้ใช้')
         + (needsPass() ? ' · ต้องใส่รหัสผ่าน' : '') + (OWNER_PASSCODE ? ' · มีรหัสเจ้าของ' : '')
-        + (INGEST_KEY ? ' · รับค่าแอดจากระบบอื่นได้' : ''));
+        + (INGEST_KEY ? ' · รับค่าแอดและยอดขายจากระบบอื่นได้' : ''));
       if (process.env.APP_OWNER_PASSCODE && !OWNER_PASSCODE) {
         console.warn('★ APP_OWNER_PASSCODE ซ้ำกับ APP_PASSCODE — ปิดสิทธิ์เจ้าของไว้ ตั้งรหัสเจ้าของให้ต่างจากรหัสร่วม');
       }
