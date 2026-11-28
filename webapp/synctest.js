@@ -236,12 +236,32 @@ function startServer(env, port) {
   await A.waitForSelector('#modal.show [name="confirmName"]');
   await A.fill('#modal [name="confirmName"]', 'บริษัท ที่สอง จำกัด');
   await A.fill('#modal [name="reason"]', 'เพิ่มผิดบริษัท ทดสอบ');
+  /* จำลอง Safari: เริ่มดาวน์โหลดไฟล์เมื่อไหร่ คำขอที่กำลังส่งอยู่ถูกยกเลิกทั้งหมด (ของจริงเซิร์ฟเวอร์เห็น 499 จอขึ้น "Load failed") */
+  await A.evaluate(() => {
+    const live = new Set();
+    const orig = window.fetch;
+    window.__net = [];
+    window.fetch = function (url, opts) {
+      const ac = new AbortController();
+      live.add(ac);
+      window.__net.push((opts && opts.method) || 'GET');
+      return orig(url, Object.assign({}, opts, { signal: ac.signal })).finally(() => live.delete(ac));
+    };
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) { window.__net.push('download(ยกเลิก ' + live.size + ' คำขอ)'); live.forEach((ac) => ac.abort()); }
+      return click.call(this);
+    };
+  });
   const [dl] = await Promise.all([A.waitForEvent('download'), A.click('#modal [data-act="modal:submit"]')]);
   await A.waitForTimeout(1500);
   const afterUi = await A.evaluate(() => ({ book: SYNC.book, name: DB.company.name, books: SYNC.books.length, trash: COMPANY.trash.length }));
   ok('★ ลบจากหน้าจอแล้วสลับกลับบริษัทแรก รายชื่อเหลือบริษัทเดียว และมีในถังขยะ', afterUi.book === before.book
     && afterUi.books === 1 && afterUi.trash === 1, JSON.stringify(afterUi));
-  ok('ดาวน์โหลดไฟล์สำรองก่อนลบ', /^Financii-backup-.*\.json$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+  ok('ได้ไฟล์สำรองของบริษัทที่ลบ', /^Financii-backup-.*\.json$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+  const net = await A.evaluate(() => window.__net);
+  ok('★ ดาวน์โหลดไฟล์สำรองเป็นขั้นสุดท้าย ไม่มีคำขอค้างให้ Safari ยกเลิก (เคยขึ้น "Load failed" บนไอแพด)',
+    net.indexOf('DELETE') >= 0 && net[net.length - 1] === 'download(ยกเลิก 0 คำขอ)', net.join(' → '));
   const trashApi = (await (await fetch(base + '/api/trash', { headers: H })).json()).items;
   ok('ถังขยะบนเซิร์ฟเวอร์เก็บชื่อ เหตุผล และวันที่ลบ', trashApi.length === 1 && trashApi[0].name === 'บริษัท ที่สอง จำกัด'
     && trashApi[0].reason === 'เพิ่มผิดบริษัท ทดสอบ' && !!trashApi[0].deletedAt);

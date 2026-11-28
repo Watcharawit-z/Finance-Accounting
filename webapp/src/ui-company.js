@@ -10,7 +10,13 @@ const COMPANY = { trash: [] };
 
 /* ---------- เรียกเซิร์ฟเวอร์ ---------- */
 async function companyApi(method, url, body) {
-  const r = await fetch(url, { method, headers: syncHeaders(), body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try {
+    r = await fetch(url, { method, headers: syncHeaders(), body: body ? JSON.stringify(body) : undefined });
+  } catch (e) {
+    /* คำขอไม่ถึงปลายทางหรือถูกยกเลิกกลางทาง (Safari ขึ้นว่า "Load failed") — บอกเป็นภาษาคน */
+    throw Object.assign(new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ — กดใหม่อีกครั้ง ถ้ายังไม่ได้ให้รีเฟรชหน้า'), { code: 'NETWORK' });
+  }
   const j = await r.json().catch(() => null);
   if (!r.ok) {
     const e = new Error((j && j.error && j.error.message) || ('HTTP ' + r.status));
@@ -101,9 +107,9 @@ async function modalDeleteCompany(book) {
       + '<li>ใบสำคัญ ' + sum.entries + ' ใบ · เอกสาร ' + sum.docs + ' ใบ'
       + (sum.imports ? ' · นำเข้าจากไฟล์ ' + sum.imports + ' ครั้ง' : '') + (sum.closed ? ' · ปิดงวดแล้ว ' + sum.closed + ' งวด' : '') + '</li>'
       + '</ul><b>ระบบจะทำให้ตามลำดับ</b><ul>'
-      + '<li>ดาวน์โหลดไฟล์สำรองของบริษัทนี้ลงเครื่อง (.json) — เปิดกลับมาได้ที่หน้านำเข้าข้อมูล</li>'
       + '<li>ย้ายบริษัทไปถังขยะ ไม่ปรากฏในรายชื่อบริษัทอีก กู้คืนได้จากหน้าตั้งค่า</li>'
       + (book === SYNC.book ? '<li>สลับไปเปิดบริษัทอื่นให้</li>' : '')
+      + '<li>ดาวน์โหลดไฟล์สำรองของบริษัทนี้ลงเครื่อง (.json) — เปิดกลับมาได้ที่หน้านำเข้าข้อมูล</li>'
       + '</ul></div>'
       + (sum.entries && !sum.demo ? '<div class="note">บริษัทนี้มีรายการบัญชีแล้ว ถ้าเป็นบริษัทที่ใช้งานจริง พ.ร.บ.การบัญชีกำหนดให้เก็บบัญชีไว้ 5 ปี '
         + 'ควรลบเฉพาะเล่มที่เพิ่มผิดหรือซ้ำเท่านั้น</div>' : '')
@@ -128,9 +134,16 @@ async function deleteCompany(book, name, data) {
       else booksSaveActive();
       data = JSON.parse(JSON.stringify(DB));
     }
-    const file = data ? downloadBackup(data, book) : null;
+    /* ไฟล์สำรองดาวน์โหลดเป็นขั้นสุดท้าย หลังคุยกับเซิร์ฟเวอร์เสร็จทุกคำขอ — Safari ยกเลิกคำขอที่กำลังส่งอยู่
+       ทันทีที่เริ่มดาวน์โหลด (เซิร์ฟเวอร์เห็นเป็น 499 ผู้ใช้เห็น "Load failed") ข้อมูลที่จะสำรองคัดลอกไว้ใน data แล้ว
+       และเซิร์ฟเวอร์ย้ายบริษัทไปถังขยะ ไม่ได้ลบทิ้ง จึงไม่มีจังหวะที่ข้อมูลหาย */
     if (SYNC.mode === 'server') {
-      await companyApi('DELETE', '/api/books?book=' + encodeURIComponent(book), { confirmName: name, reason });
+      try {
+        await companyApi('DELETE', '/api/books?book=' + encodeURIComponent(book), { confirmName: name, reason });
+      } catch (e) {
+        /* ครั้งก่อนถูกยกเลิกกลางทางแต่เซิร์ฟเวอร์ลบไปแล้ว — บริษัทอยู่ในถังขยะ ถือว่าลบสำเร็จ */
+        if (e.code !== 'NOT_FOUND') throw e;
+      }
       await syncBooks();
     } else {
       const raw = lsGet(bookKey(book));
@@ -155,6 +168,7 @@ async function deleteCompany(book, name, data) {
     }
     await refreshTrash();
     render();
+    const file = data ? downloadBackup(data, book) : null;
     toast('ย้าย ' + name + ' ไปถังขยะแล้ว', 'ok', (file ? 'ไฟล์สำรอง ' + file + ' · ' : '') + 'กู้คืนได้ที่หน้าตั้งค่า');
   } catch (e) {
     console.error(e);
