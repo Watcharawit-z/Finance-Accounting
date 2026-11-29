@@ -15783,8 +15783,11 @@ function shopSalesCompare(from, to, sales, ads, shops) {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     out[d] = { date: d, gmv: 0, orders: 0, received: 0, cogs: 0, pending: 0, ad: 0 };
   }
+  /* ส่วนของช่องนายหน้า (kind affiliate): ยอดขาย = ที่ช่องขายได้ · เงินที่ได้รับ = ค่าคอม — แยกไว้บอกบนหน้า */
+  let affGmv = 0, affReceived = 0;
   (sales || []).forEach(function (x) {
     if (!inRange(x) || !out[x.date]) return;
+    if (x.kind === 'affiliate') { affGmv += M(String(x.gmv)); affReceived += M(String(x.received || 0)); }
     const r = out[x.date];
     r.gmv += M(String(x.gmv));
     r.received += M(String(x.received || 0));
@@ -15812,6 +15815,8 @@ function shopSalesCompare(from, to, sales, ads, shops) {
   t.adShare = ratio(t.ad, t.gmv);
   t.take = ratio(t.received, t.gmv);
   t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
+  t.affGmv = affGmv;
+  t.affReceived = affReceived;
   return { from, to, rows, totals: t };
 }
 
@@ -15822,7 +15827,8 @@ function shopFeeSummary(from, to, sales, shops) {
   const byKey = {};
   const t = { gmv: 0, feeTotal: 0, sellerDiscount: 0, cancelledOrders: 0, cancelledGmv: 0, returns: 0, refund: 0, fees: [] };
   (sales || []).forEach(function (x) {
-    if (x.date < from || x.date > to || (pick && !pick.has(x.shop))) return;
+    /* ค่าคอมนายหน้าไม่มีค่าธรรมเนียมร้าน — ไม่นับยอดขายของช่องนายหน้าเป็นฐาน % */
+    if (x.date < from || x.date > to || (pick && !pick.has(x.shop)) || x.kind === 'affiliate') return;
     t.gmv += M(String(x.gmv || 0));
     t.feeTotal += M(String(x.fee_total || 0));
     t.sellerDiscount += M(String(x.seller_discount || 0));
@@ -23745,8 +23751,12 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
       + (fresh ? ' · อัปเดต ' + ownerStamp(fresh) : ''),
     actions, filters,
     body: ownerLoadNote() + pending + otherNote + kpi([
-      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
-      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
+      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.affGmv
+        ? 'รวมช่องนายหน้า ' + fmt(t.affGmv) + ' · ' + t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ของร้าน'
+        : t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
+      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: t.affReceived
+        ? 'รวมค่าคอมนายหน้า ' + fmt(t.affReceived)
+        : 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
       { label: 'ต้นทุนสินค้า', value: fmt(t.cogs), sub: 'ตามที่ตั้งไว้ใน SellerHub' },
       { label: 'ค่าแอด', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของยอดขาย' },
       { label: 'กำไรหลังค่าแอด', value: fmt(t.net), tone: t.net < 0 ? 'bad' : t.net > 0 ? 'good' : '',
@@ -23763,7 +23773,9 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
     }),
     foot: 'ยอดขาย เงินที่ได้รับ และต้นทุนสินค้า มาจาก SellerHub (ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี) · '
       + 'ยอดขาย = ยอดตาม TikTok รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน · เงินที่ได้รับ = หลังหักค่าธรรมเนียมแพลตฟอร์ม ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ · '
-      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · วันล่าสุดอยู่บนสุด',
+      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · '
+      + 'ช่องนายหน้า (TikTok นายหน้า): ยอดขาย = ยอดที่ช่องขายสินค้าของร้านอื่นได้ เงินที่ได้รับ = ค่าคอม (ประมาณการของ TikTok จนกว่าจะปิดยอด) ไม่มีต้นทุนสินค้า · '
+      + 'วันล่าสุดอยู่บนสุด',
   });
 }
 

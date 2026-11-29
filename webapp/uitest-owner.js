@@ -173,6 +173,23 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const kAff = await p.evaluate(() => document.getElementById('main').textContent);
       ok('★ ทุกร้าน: บอกว่าค่าแอดรวม TikTok นายหน้า 765.50 ที่ไม่มียอดขายคู่ · ที่มาเป็น AffiliateHub', /TikTok นายหน้า 765\.50 ซึ่งไม่มียอดขายในหน้านี้/.test(kAff)
         && /AffiliateHub \(ผ่าน SellerHub\)/.test(kAff));
+      /* ค่าคอมนายหน้าเข้ามา: ช่องนายหน้ามีรายได้คู่กับค่าแอดแล้ว */
+      await fetch(base + 'api/ingest/sales', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
+        body: JSON.stringify({ source: 'affiliatehub', items: [{ date: '2026-07-10', shop: 'TikTok นายหน้า', kind: 'affiliate', gmv: 20000, received: 2400 }] }) });
+      await p.click('#main [data-act="owner:reload"]');
+      await p.waitForFunction(() => OWNER.sales.some((x) => x.kind === 'affiliate'), null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const kCom = await p.evaluate(() => document.getElementById('main').textContent);
+      ok('★ ค่าคอมนายหน้าเข้ามาแล้ว: เงินที่ได้รับบอกว่ารวมค่าคอม 2,400 · ไม่มีข้อความค่าแอดไม่มียอดขายคู่อีก', /รวมค่าคอมนายหน้า 2,400\.00/.test(kCom)
+        && !/ซึ่งไม่มียอดขายในหน้านี้/.test(kCom), kCom.slice(0, 160));
+      await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok นายหน้า') + '"]');
+      await p.waitForTimeout(150);
+      const nRow = await shRow();
+      /* นายหน้า 10 ก.ค.: ขายได้ 20,000 ค่าคอม 2,400 ค่าแอด 765.50 → กำไร 1,634.50 */
+      ok('★ เลือกนายหน้า: ค่าคอม 2,400 − ค่าแอด 765.50 = กำไร 1,634.50', nRow && nRow[1] === '20,000.00' && nRow[3] === '2,400.00'
+        && nRow[5] === '765.50' && nRow[6] === '1,634.50', JSON.stringify(nRow));
+      await p.click('#main [data-act="ownshop:"]');
+      await p.waitForTimeout(150);
       /* รายละเอียดการขายของร้าน A: ค่าธรรมเนียมแยกหมวด ยกเลิก คืนเงิน และรายสินค้า */
       const H = { authorization: 'Bearer k-123', 'content-type': 'application/json' };
       await fetch(base + 'api/ingest/sales', { method: 'POST', headers: H, body: JSON.stringify({ items: [

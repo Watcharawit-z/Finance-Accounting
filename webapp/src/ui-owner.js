@@ -227,8 +227,12 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
       + (fresh ? ' · อัปเดต ' + ownerStamp(fresh) : ''),
     actions, filters,
     body: ownerLoadNote() + pending + otherNote + kpi([
-      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
-      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
+      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.affGmv
+        ? 'รวมช่องนายหน้า ' + fmt(t.affGmv) + ' · ' + t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ของร้าน'
+        : t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
+      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: t.affReceived
+        ? 'รวมค่าคอมนายหน้า ' + fmt(t.affReceived)
+        : 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
       { label: 'ต้นทุนสินค้า', value: fmt(t.cogs), sub: 'ตามที่ตั้งไว้ใน SellerHub' },
       { label: 'ค่าแอด', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของยอดขาย' },
       { label: 'กำไรหลังค่าแอด', value: fmt(t.net), tone: t.net < 0 ? 'bad' : t.net > 0 ? 'good' : '',
@@ -245,7 +249,9 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
     }),
     foot: 'ยอดขาย เงินที่ได้รับ และต้นทุนสินค้า มาจาก SellerHub (ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี) · '
       + 'ยอดขาย = ยอดตาม TikTok รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน · เงินที่ได้รับ = หลังหักค่าธรรมเนียมแพลตฟอร์ม ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ · '
-      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · วันล่าสุดอยู่บนสุด',
+      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · '
+      + 'ช่องนายหน้า (TikTok นายหน้า): ยอดขาย = ยอดที่ช่องขายสินค้าของร้านอื่นได้ เงินที่ได้รับ = ค่าคอม (ประมาณการของ TikTok จนกว่าจะปิดยอด) ไม่มีต้นทุนสินค้า · '
+      + 'วันล่าสุดอยู่บนสุด',
   });
 }
 

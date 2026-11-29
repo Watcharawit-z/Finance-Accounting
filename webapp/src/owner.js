@@ -82,8 +82,11 @@ function shopSalesCompare(from, to, sales, ads, shops) {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     out[d] = { date: d, gmv: 0, orders: 0, received: 0, cogs: 0, pending: 0, ad: 0 };
   }
+  /* ส่วนของช่องนายหน้า (kind affiliate): ยอดขาย = ที่ช่องขายได้ · เงินที่ได้รับ = ค่าคอม — แยกไว้บอกบนหน้า */
+  let affGmv = 0, affReceived = 0;
   (sales || []).forEach(function (x) {
     if (!inRange(x) || !out[x.date]) return;
+    if (x.kind === 'affiliate') { affGmv += M(String(x.gmv)); affReceived += M(String(x.received || 0)); }
     const r = out[x.date];
     r.gmv += M(String(x.gmv));
     r.received += M(String(x.received || 0));
@@ -111,6 +114,8 @@ function shopSalesCompare(from, to, sales, ads, shops) {
   t.adShare = ratio(t.ad, t.gmv);
   t.take = ratio(t.received, t.gmv);
   t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
+  t.affGmv = affGmv;
+  t.affReceived = affReceived;
   return { from, to, rows, totals: t };
 }
 
@@ -121,7 +126,8 @@ function shopFeeSummary(from, to, sales, shops) {
   const byKey = {};
   const t = { gmv: 0, feeTotal: 0, sellerDiscount: 0, cancelledOrders: 0, cancelledGmv: 0, returns: 0, refund: 0, fees: [] };
   (sales || []).forEach(function (x) {
-    if (x.date < from || x.date > to || (pick && !pick.has(x.shop))) return;
+    /* ค่าคอมนายหน้าไม่มีค่าธรรมเนียมร้าน — ไม่นับยอดขายของช่องนายหน้าเป็นฐาน % */
+    if (x.date < from || x.date > to || (pick && !pick.has(x.shop)) || x.kind === 'affiliate') return;
     t.gmv += M(String(x.gmv || 0));
     t.feeTotal += M(String(x.fee_total || 0));
     t.sellerDiscount += M(String(x.seller_discount || 0));

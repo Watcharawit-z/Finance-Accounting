@@ -153,4 +153,23 @@ ok('★ รวม: ยอดขาย 5,800 · กำไรเฉพาะสิ
   fmt(ps.totals.profit));
 ok('เลือกร้าน B ได้ครีม 1 แถว', C.shopProductSummary('2026-11-01', '2026-11-30', PROD, ['B']).rows.length === 1);
 
+console.log('\n=== 6. ช่องนายหน้า: ค่าคอมเป็นเงินที่ได้รับ ค่าแอดนายหน้าหักจากค่าคอม ===');
+/* ร้าน A ขาย 10,000 ได้รับ 8,000 ต้นทุน 3,000 ค่าแอด 1,000 · นายหน้า ขายได้ 50,000 ค่าคอม 6,000 ค่าแอด 2,500 */
+const MIX = [
+  { date:'2026-11-02', shop:'TikTok ร้าน A', kind:'shop', gmv:'10000', orders:30, received:'8000', cogs:'3000', fee_total:'1500' },
+  { date:'2026-11-02', shop:'TikTok นายหน้า', kind:'affiliate', gmv:'50000', orders:0, received:'6000', cogs:'0' },
+];
+const MIXADS = [{ date:'2026-11-02', shop:'TikTok ร้าน A', amount:'1000' }, { date:'2026-11-02', shop:'TikTok นายหน้า', amount:'2500' }];
+const all = C.shopSalesCompare('2026-11-01', '2026-11-30', MIX, MIXADS);
+ok('★ ทุกร้าน: เงินที่ได้รับรวมค่าคอม 14,000 กำไรหลังค่าแอด = 14,000 − 3,000 − 3,500 = 7,500 · บอกส่วนของนายหน้าแยก',
+  all.totals.received === M('14000') && all.totals.net === M('7500') && all.totals.affReceived === M('6000') && all.totals.affGmv === M('50000'),
+  fmt(all.totals.net));
+const aff = C.shopSalesCompare('2026-11-01', '2026-11-30', MIX, MIXADS, ['TikTok นายหน้า']);
+ok('★ เลือกนายหน้า: ค่าคอม 6,000 − ค่าแอดนายหน้า 2,500 = กำไร 3,500 · ROAS 50,000 ÷ 2,500 = 20 เท่า',
+  aff.totals.net === M('3500') && Math.abs(aff.totals.roas - 20) < 1e-9, fmt(aff.totals.net));
+const shopOnly = C.shopSalesCompare('2026-11-01', '2026-11-30', MIX, MIXADS, ['TikTok ร้าน A']);
+ok('เลือกร้าน A: ไม่มีส่วนของนายหน้า', shopOnly.totals.affReceived === 0 && shopOnly.totals.net === M('4000'));
+ok('★ ค่าธรรมเนียมคิด % จากยอดขายของร้านเท่านั้น ไม่เอายอดขายของช่องนายหน้ามาเป็นฐาน',
+  C.shopFeeSummary('2026-11-01', '2026-11-30', MIX).gmv === M('10000'));
+
 done();

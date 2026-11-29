@@ -124,7 +124,9 @@ async function init() {
     for (const col of ["fees jsonb NOT NULL DEFAULT '[]'::jsonb", 'fee_total numeric(16,2) NOT NULL DEFAULT 0',
       'seller_discount numeric(16,2) NOT NULL DEFAULT 0', 'cancelled_orders integer NOT NULL DEFAULT 0',
       'cancelled_gmv numeric(16,2) NOT NULL DEFAULT 0', 'returns integer NOT NULL DEFAULT 0',
-      'refund numeric(16,2) NOT NULL DEFAULT 0']) {
+      'refund numeric(16,2) NOT NULL DEFAULT 0',
+      /* shop = ร้านค้า (ยอดขายของร้าน) · affiliate = ช่องนายหน้า (gmv = ยอดขายที่ช่องขายได้ received = ค่าคอม) */
+      "kind text NOT NULL DEFAULT 'shop'"]) {
       await c.query('ALTER TABLE financii_shop_sales ADD COLUMN IF NOT EXISTS ' + col);
     }
     /* ยอดขายรายสินค้ารายวันจาก SellerHub (ข้อมูลของเจ้าของ) — หนึ่งแถว = ร้าน วัน SKU
@@ -440,7 +442,9 @@ function cleanSalesItems(items) {
       if (!key || !isFinite(n) || Math.abs(n) > 9999999999) throw fail('BAD_FEES', row + 'ค่าธรรมเนียมหมวดที่ ' + (j + 1) + ' ต้องมี key และ amount เป็นตัวเลข');
       return { key, name: String((f && f.name) || key).trim().slice(0, 80), amount: Math.round(n * 100) / 100 };
     });
-    return { day, shop, gmv: money('gmv', 'ยอดขาย (gmv)', false, true), orders: count('orders', 'จำนวนออร์เดอร์ (orders)'),
+    const kind = x && x.kind !== undefined && x.kind !== null && x.kind !== '' ? String(x.kind) : 'shop';
+    if (kind !== 'shop' && kind !== 'affiliate') throw fail('BAD_KIND', row + 'kind ต้องเป็น shop หรือ affiliate');
+    return { day, shop, kind, gmv: money('gmv', 'ยอดขาย (gmv)', false, true), orders: count('orders', 'จำนวนออร์เดอร์ (orders)'),
       received: money('received', 'เงินที่ได้รับ (received)', true, false), cogs: money('cogs', 'ต้นทุนสินค้า (cogs)', false, false),
       pending: count('pending', 'ออร์เดอร์ที่รอค่าธรรมเนียม (pending)'),
       fees, fee_total: money('fee_total', 'ค่าธรรมเนียมรวม (fee_total)', true, false),
@@ -457,14 +461,15 @@ async function salesList(book, from, to) {
       SELECT shop, to_char(day, 'YYYY-MM-DD') AS day, gmv::text AS gmv, orders, received::text AS received,
              cogs::text AS cogs, pending, source, updated_at, fees, fee_total::text AS fee_total,
              seller_discount::text AS seller_discount, cancelled_orders, cancelled_gmv::text AS cancelled_gmv,
-             returns, refund::text AS refund
+             returns, refund::text AS refund, kind
         FROM financii_shop_sales
        WHERE book = $1 AND ($2::date IS NULL OR day >= $2::date) AND ($3::date IS NULL OR day <= $3::date)
        ORDER BY day, shop`, [book, from || null, to || null]);
     return r.rows.map((x) => ({ date: x.day, shop: x.shop, gmv: x.gmv, orders: Number(x.orders), received: x.received,
       cogs: x.cogs, pending: Number(x.pending), source: x.source, updatedAt: x.updated_at,
       fees: Array.isArray(x.fees) ? x.fees : [], fee_total: x.fee_total, seller_discount: x.seller_discount,
-      cancelled_orders: Number(x.cancelled_orders), cancelled_gmv: x.cancelled_gmv, returns: Number(x.returns), refund: x.refund }));
+      cancelled_orders: Number(x.cancelled_orders), cancelled_gmv: x.cancelled_gmv, returns: Number(x.returns), refund: x.refund,
+      kind: x.kind || 'shop' }));
   });
 }
 /** เขียนยอดขายทีละหลายแถวในรายการเดียว — ส่งวันเดิมของร้านเดิมซ้ำ = แทนที่ (เงินที่ได้รับเปลี่ยนตามที่ TikTok ปิดยอด) */
@@ -478,17 +483,17 @@ async function salesUpsert(book, items, source) {
       for (const x of rows) {
         await c.query(`
           INSERT INTO financii_shop_sales (book, shop, day, gmv, orders, received, cogs, pending, source, updated_at,
-                                           fees, fee_total, seller_discount, cancelled_orders, cancelled_gmv, returns, refund)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, $12, $13, $14, $15, $16)
+                                           fees, fee_total, seller_discount, cancelled_orders, cancelled_gmv, returns, refund, kind)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, $12, $13, $14, $15, $16, $17)
           ON CONFLICT (book, shop, day) DO UPDATE
             SET gmv = EXCLUDED.gmv, orders = EXCLUDED.orders, received = EXCLUDED.received, cogs = EXCLUDED.cogs,
                 pending = EXCLUDED.pending, source = EXCLUDED.source, updated_at = now(),
                 fees = EXCLUDED.fees, fee_total = EXCLUDED.fee_total, seller_discount = EXCLUDED.seller_discount,
                 cancelled_orders = EXCLUDED.cancelled_orders, cancelled_gmv = EXCLUDED.cancelled_gmv,
-                returns = EXCLUDED.returns, refund = EXCLUDED.refund`,
+                returns = EXCLUDED.returns, refund = EXCLUDED.refund, kind = EXCLUDED.kind`,
           [book, x.shop, x.day, x.gmv.toFixed(2), x.orders, x.received.toFixed(2), x.cogs.toFixed(2), x.pending, src,
             JSON.stringify(x.fees), x.fee_total.toFixed(2), x.seller_discount.toFixed(2), x.cancelled_orders,
-            x.cancelled_gmv.toFixed(2), x.returns, x.refund.toFixed(2)]);
+            x.cancelled_gmv.toFixed(2), x.returns, x.refund.toFixed(2), x.kind]);
       }
       await c.query('COMMIT');
       return { saved: rows.length };
