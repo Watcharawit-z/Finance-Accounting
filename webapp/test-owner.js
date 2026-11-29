@@ -111,4 +111,46 @@ ok('ได้รับติดลบได้ (วันที่คืนเ�
 ok('รายชื่อร้านรวมทั้งจากค่าแอดและยอดขาย ไม่ซ้ำ', JSON.stringify(C.ownerShops([{ shop:'Facebook' }, { shop:'TikTok ร้าน A' }], SALES))
   === JSON.stringify(['Facebook', 'TikTok ร้าน A', 'TikTok ร้าน B']));
 
+console.log('\n=== 5. ค่าธรรมเนียม ยกเลิก คืนเงิน และยอดขายรายสินค้า ===');
+/* 2 พ.ย. ร้าน A ค่าคอม 800 ธุรกรรม 200 · 3 พ.ย. ร้าน A ค่าคอม 150 · ร้าน B ค่าคอม 400 ค่าจัดส่ง 100 */
+const DET = [
+  { date:'2026-11-02', shop:'A', gmv:'10000', fee_total:'1000', seller_discount:'300', cancelled_orders:2, cancelled_gmv:'500', returns:1, refund:'250',
+    fees:[{ key:'commission', name:'ค่าคอมมิชชั่น', amount:800 }, { key:'transaction', name:'ค่าธรรมเนียมธุรกรรม', amount:200 }] },
+  { date:'2026-11-03', shop:'A', gmv:'2000', fee_total:'150', seller_discount:'0', cancelled_orders:0, cancelled_gmv:'0', returns:0, refund:'0',
+    fees:[{ key:'commission', name:'ค่าคอมมิชชั่น', amount:150 }] },
+  { date:'2026-11-02', shop:'B', gmv:'5000', fee_total:'500', seller_discount:'100', cancelled_orders:1, cancelled_gmv:'90', returns:2, refund:'90',
+    fees:[{ key:'commission', name:'ค่าคอมมิชชั่น', amount:400 }, { key:'shipping', name:'ค่าจัดส่ง', amount:100 }] },
+  { date:'2026-10-30', shop:'A', gmv:'999', fee_total:'99', fees:[{ key:'commission', name:'ค่าคอมมิชชั่น', amount:99 }] },
+];
+const fs = C.shopFeeSummary('2026-11-01', '2026-11-30', DET);
+ok('★ ค่าธรรมเนียมแยกหมวดรวมทุกร้าน เรียงจากมาก: ค่าคอม 1,350 · ธุรกรรม 200 · ค่าจัดส่ง 100 (นอกช่วงไม่นับ)',
+  JSON.stringify(fs.fees.map((f) => [f.key, f.amount])) === JSON.stringify([['commission', M('1350')], ['transaction', M('200')], ['shipping', M('100')]]),
+  fs.fees.map((f) => f.name + ' ' + fmt(f.amount)).join(' · '));
+ok('★ ค่าธรรมเนียมรวม 1,650 = 9.7% ของยอดขาย 17,000 · ส่วนลดผู้ขาย 400', fs.feeTotal === M('1650') && fs.sellerDiscount === M('400')
+  && Math.abs(fs.feeShare - 1650 / 17000) < 1e-9);
+ok('★ ยกเลิก 3 ออร์เดอร์ ยอด 590 · คืน 3 รายการ ยอด 340', fs.cancelledOrders === 3 && fs.cancelledGmv === M('590') && fs.returns === 3 && fs.refund === M('340'));
+const fsB = C.shopFeeSummary('2026-11-01', '2026-11-30', DET, ['B']);
+ok('เลือกร้าน B: ค่าธรรมเนียม 500 ค่าคอม 400', fsB.feeTotal === M('500') && fsB.fees[0].amount === M('400'));
+ok('ยอดขายรุ่นเก่าที่ไม่มีรายละเอียด นับเป็นศูนย์ ไม่พัง', C.shopFeeSummary('2026-11-01', '2026-11-30', [{ date:'2026-11-05', shop:'A', gmv:'100' }]).feeTotal === 0);
+
+/* ครีม: 2 วัน 3+2 ชิ้น ยอด 900+600 ได้รับ 800+520 ต้นทุน 300+200 · เซรั่ม: วันหนึ่งไม่มีต้นทุน */
+const PROD = [
+  { date:'2026-11-02', shop:'A', sku:'S1', name:'ครีม', qty:3, sales:'900', received:'800', fee:'100', cogs:'300' },
+  { date:'2026-11-03', shop:'A', sku:'S1', name:'ครีม', qty:2, sales:'600', received:'520', fee:'80', cogs:'200' },
+  { date:'2026-11-02', shop:'A', sku:'S2', name:'เซรั่ม', qty:1, sales:'2000', received:'1700', fee:'300', cogs:'700' },
+  { date:'2026-11-03', shop:'A', sku:'S2', name:'เซรั่ม', qty:1, sales:'2000', received:'1700', fee:'300', cogs:null },
+  { date:'2026-11-02', shop:'B', sku:'S1', name:'ครีม', qty:1, sales:'300', received:'250', fee:'50', cogs:'100' },
+];
+const ps = C.shopProductSummary('2026-11-01', '2026-11-30', PROD);
+const s1 = ps.rows.find((r) => r.shop === 'A' && r.sku === 'S1');
+ok('★ รวมรายสินค้าทุกวัน: ครีม ร้าน A 5 ชิ้น ยอด 1,500 ได้รับ 1,320 ต้นทุน 500 กำไร 820', s1.qty === 5 && s1.sales === M('1500')
+  && s1.received === M('1320') && s1.cogs === M('500') && s1.profit === M('820'), fmt(s1.profit));
+const s2 = ps.rows.find((r) => r.sku === 'S2');
+ok('★ สินค้าที่บางวันไม่มีต้นทุน: ต้นทุนและกำไรว่าง (ไม่เดาเป็นศูนย์) และนับในจำนวนที่ยังไม่มีต้นทุน', s2.cogs === null && s2.profit === null
+  && ps.totals.noCost === 1);
+ok('เรียงตามยอดขายมากไปน้อย · ร้านต่างกันแยกแถว', ps.rows[0].sku === 'S2' && ps.rows.length === 3 && ps.totals.shops === 2);
+ok('★ รวม: ยอดขาย 5,800 · กำไรเฉพาะสินค้าที่มีต้นทุน 820 + 150 = 970', ps.totals.sales === M('5800') && ps.totals.profit === M('970'),
+  fmt(ps.totals.profit));
+ok('เลือกร้าน B ได้ครีม 1 แถว', C.shopProductSummary('2026-11-01', '2026-11-30', PROD, ['B']).rows.length === 1);
+
 done();

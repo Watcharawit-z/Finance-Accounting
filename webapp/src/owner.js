@@ -113,3 +113,58 @@ function shopSalesCompare(from, to, sales, ads, shops) {
   t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
   return { from, to, rows, totals: t };
 }
+
+/** ค่าธรรมเนียมแยกหมวด ส่วนลดผู้ขาย ยกเลิก และคืนเงิน ของงวด จากยอดขาย SellerHub (shops ว่าง = ทุกร้าน)
+    fees = [{ key, name, amount }] เรียงจากมากไปน้อย · ยอดเป็นจำนวนที่ถูกหัก (บวก) */
+function shopFeeSummary(from, to, sales, shops) {
+  const pick = shops && shops.length ? new Set(shops) : null;
+  const byKey = {};
+  const t = { gmv: 0, feeTotal: 0, sellerDiscount: 0, cancelledOrders: 0, cancelledGmv: 0, returns: 0, refund: 0, fees: [] };
+  (sales || []).forEach(function (x) {
+    if (x.date < from || x.date > to || (pick && !pick.has(x.shop))) return;
+    t.gmv += M(String(x.gmv || 0));
+    t.feeTotal += M(String(x.fee_total || 0));
+    t.sellerDiscount += M(String(x.seller_discount || 0));
+    t.cancelledOrders += Number(x.cancelled_orders) || 0;
+    t.cancelledGmv += M(String(x.cancelled_gmv || 0));
+    t.returns += Number(x.returns) || 0;
+    t.refund += M(String(x.refund || 0));
+    (x.fees || []).forEach(function (f) {
+      const k = byKey[f.key] || (byKey[f.key] = { key: f.key, name: f.name || f.key, amount: 0 });
+      k.amount += M(String(f.amount || 0));
+    });
+  });
+  t.fees = Object.keys(byKey).map((k) => byKey[k]).filter((f) => f.amount).sort((a, b) => b.amount - a.amount);
+  t.feeShare = t.gmv ? t.feeTotal / t.gmv : null;
+  return t;
+}
+
+/** ยอดขายรายสินค้าของงวด รวมทุกวัน แยกตามร้านและ SKU — กำไร = เงินที่ได้รับ − ต้นทุน
+    ต้นทุน null = มีบางวันที่ยังไม่ได้ใส่ต้นทุนใน SellerHub จึงไม่คิดกำไรของสินค้านั้น (ไม่เดาเป็นศูนย์) */
+function shopProductSummary(from, to, products, shops) {
+  const pick = shops && shops.length ? new Set(shops) : null;
+  const by = {};
+  (products || []).forEach(function (x) {
+    if (x.date < from || x.date > to || (pick && !pick.has(x.shop))) return;
+    const k = x.shop + '|' + x.sku;
+    const r = by[k] || (by[k] = { shop: x.shop, sku: x.sku, name: x.name, qty: 0, sales: 0, received: 0, fee: 0, cogs: 0, noCost: false });
+    if (x.name) r.name = x.name;
+    r.qty += Number(x.qty) || 0;
+    r.sales += M(String(x.sales || 0));
+    r.received += M(String(x.received || 0));
+    r.fee += M(String(x.fee || 0));
+    if (x.cogs === null || x.cogs === undefined) r.noCost = true; else r.cogs += M(String(x.cogs));
+  });
+  const rows = Object.keys(by).map(function (k) {
+    const r = by[k];
+    if (r.noCost) { r.cogs = null; r.profit = null; } else r.profit = r.received - r.cogs;
+    r.margin = r.profit !== null && r.sales ? r.profit / r.sales : null;
+    return r;
+  }).sort((a, b) => b.sales - a.sales || (a.name < b.name ? -1 : 1));
+  const sum = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+  const priced = rows.filter((r) => r.profit !== null);
+  const t = { qty: sum('qty'), sales: sum('sales'), received: sum('received'), fee: sum('fee'),
+    cogs: priced.reduce((s, r) => s + r.cogs, 0), profit: priced.reduce((s, r) => s + r.profit, 0),
+    noCost: rows.length - priced.length, shops: new Set(rows.map((r) => r.shop)).size };
+  return { rows, totals: t };
+}

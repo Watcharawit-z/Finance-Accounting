@@ -122,10 +122,15 @@ async function api(req, res, url, query) {
   }
   /* ระบบอื่นส่งข้อมูลรายวันเข้ามา — ใช้กุญแจ ไม่ใช้รหัสผ่าน (ข้อมูลของเจ้าของ เก็บแยกจากสมุดบัญชี)
      POST /api/ingest/ad-spend { book?, source?, items: [{ date: "YYYY-MM-DD", shop, amount }] }
-     POST /api/ingest/sales    { book?, source?, items: [{ date, shop, gmv, orders?, received?, cogs?, pending? }] } — ยอดขายจาก SellerHub */
+     POST /api/ingest/sales    { book?, source?, items: [{ date, shop, gmv, orders?, received?, cogs?, pending?,
+                                 fees?: [{ key, name, amount }], fee_total?, seller_discount?, cancelled_orders?,
+                                 cancelled_gmv?, returns?, refund? }] } — ยอดขายรายวันจาก SellerHub
+     POST /api/ingest/products { book?, source?, shop, from, to, items: [{ date, sku, name, qty, sales, received, fee, cogs }] }
+                               — ยอดขายรายสินค้า แทนที่ทั้งช่วง from–to ของร้านนั้น (items ว่าง = ล้างช่วงนั้น) */
   const INGEST = {
-    '/api/ingest/ad-spend': (b, items, src) => store.adsUpsert(b, items, src || 'ingest', false),
-    '/api/ingest/sales': (b, items, src) => store.salesUpsert(b, items, src || 'sellerhub'),
+    '/api/ingest/ad-spend': (b, body) => store.adsUpsert(b, body && body.items, (body && body.source) || 'ingest', false),
+    '/api/ingest/sales': (b, body) => store.salesUpsert(b, body && body.items, (body && body.source) || 'sellerhub'),
+    '/api/ingest/products': (b, body) => store.productsReplace(b, body, (body && body.source) || 'sellerhub'),
   };
   if (INGEST[url]) {
     if (!INGEST_KEY) {
@@ -139,7 +144,7 @@ async function api(req, res, url, query) {
     const target = (body && body.book) || query.get('book') || store.DEFAULT_BOOK;
     if (!store.validBook(target)) return json(res, 400, { error: { code: 'BAD_BOOK', message: 'รหัสสมุดไม่ถูกต้อง' } });
     try {
-      const r = await INGEST[url](target, body && body.items, body && body.source);
+      const r = await INGEST[url](target, body);
       return json(res, 200, Object.assign({ ok: true, book: target }, r));
     } catch (e) {
       if (e.code) return json(res, 400, { error: { code: e.code, message: e.message } });
@@ -249,6 +254,13 @@ async function api(req, res, url, query) {
     if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
     const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
     return json(res, 200, { book, items: await store.salesList(book, day('from'), day('to')) });
+  }
+
+  if (url === '/api/sales/products') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
+    if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
+    const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+    return json(res, 200, { book, items: await store.productsList(book, day('from'), day('to')) });
   }
 
   if (url === '/api/books' && req.method === 'GET') {

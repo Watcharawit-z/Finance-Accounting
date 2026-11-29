@@ -18,7 +18,7 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     const { Client } = require('pg');
     const c = new Client({ connectionString: DB_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales');
+    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales, financii_shop_products');
     await c.end();
   }
   const PORT = 3917;
@@ -129,6 +129,42 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     ok('ยอดขายติดลบไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
       body: JSON.stringify({ items: [{ date: '2026-11-12', shop: 'A', gmv: -1 }] }) })).status === 400);
     ok('/api/sales ใช้ GET อย่างเดียว', (await call('/api/sales', as('เจ้าของ9999', { method: 'PUT', body: '{}' }))).status === 405);
+
+    console.log('\n[3c] รายละเอียดการขาย: ค่าธรรมเนียม ยกเลิก คืนเงิน และรายสินค้า');
+    const det = await call('/api/ingest/sales', { method: 'POST', headers: K, body: JSON.stringify({ items: [
+      { date: '2026-11-05', shop: 'TikTok ร้าน A', gmv: 3000, orders: 9, received: 2500, cogs: 900,
+        fees: [{ key: 'commission', name: 'ค่าคอมมิชชั่น', amount: 300 }, { key: 'shipping', name: 'ค่าจัดส่ง', amount: 45.5 }],
+        fee_total: 345.5, seller_discount: 120, cancelled_orders: 2, cancelled_gmv: 410, returns: 1, refund: 199 }] }) });
+    const dOwn = await call('/api/sales?from=2026-11-05&to=2026-11-05', as('เจ้าของ9999'));
+    const d5 = dOwn.body.items && dOwn.body.items[0];
+    ok('★ เก็บค่าธรรมเนียมแยกหมวด ส่วนลด ยกเลิก และคืนเงินได้ครบ', det.status === 200 && d5 && d5.fees.length === 2 && d5.fees[1].amount === 45.5
+      && d5.fee_total === '345.50' && d5.seller_discount === '120.00' && d5.cancelled_orders === 2 && d5.cancelled_gmv === '410.00'
+      && d5.returns === 1 && d5.refund === '199.00', JSON.stringify(d5));
+    ok('ยอดขายที่ส่งแบบไม่มีรายละเอียด (รุ่นก่อน) ยังรับได้ รายละเอียดเป็นศูนย์', sOwn.body.items[0].fee_total === undefined
+      || (await call('/api/sales?from=2026-11-03&to=2026-11-03', as('เจ้าของ9999'))).body.items[0].fee_total === '0.00');
+    ok('ค่าธรรมเนียมผิดรูปแบบไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-06', shop: 'A', gmv: 1, fees: [{ amount: 5 }] }] }) })).status === 400);
+    const P = (items, extra) => call('/api/ingest/products', { method: 'POST', headers: K,
+      body: JSON.stringify(Object.assign({ shop: 'TikTok ร้าน A', from: '2026-11-01', to: '2026-11-30', items }, extra || {})) });
+    const p1 = await P([
+      { date: '2026-11-05', sku: 'S1', name: 'ครีม', qty: 3, sales: 900, received: 800, fee: 100, cogs: 300 },
+      { date: '2026-11-05', sku: 'S2', name: 'เซรั่ม', qty: 1, sales: 2000, received: 1700, fee: 300, cogs: null },
+      { date: '2026-11-06', sku: 'S1', name: 'ครีม', qty: 1, sales: 300, received: 260, fee: 40, cogs: 100 }]);
+    const pl = await call('/api/sales/products?from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'));
+    ok('★ รับยอดขายรายสินค้า 3 แถว เจ้าของอ่านได้ ต้นทุนที่ยังไม่ใส่เป็น null', p1.status === 200 && p1.body.saved === 3 && pl.body.items.length === 3
+      && pl.body.items[1].cogs === null && pl.body.items[0].qty === 3 && pl.body.items[0].sales === '900.00', JSON.stringify(pl.body.items));
+    ok('★ รหัสร่วมอ่านยอดขายรายสินค้าไม่ได้ (403)', (await call('/api/sales/products?from=2026-11-01&to=2026-11-30', as('ร่วม1234'))).status === 403);
+    const p2 = await P([{ date: '2026-11-06', sku: 'S1', name: 'ครีม', qty: 2, sales: 600, received: 520, fee: 80, cogs: 200 }],
+      { from: '2026-11-05', to: '2026-11-06' });
+    const pl2 = await call('/api/sales/products?from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'));
+    ok('★ ส่งช่วงเดิมใหม่ = แทนที่ทั้งช่วง: สินค้าที่หายไป (ยกเลิก) ถูกล้าง ไม่ค้าง', p2.body.replaced === 3 && pl2.body.items.length === 1
+      && pl2.body.items[0].qty === 2, JSON.stringify(pl2.body.items));
+    const p3 = await P([], { from: '2026-11-06', to: '2026-11-06' });
+    ok('ส่งช่วงที่ไม่มีสินค้าเลย = ล้างช่วงนั้น', p3.status === 200 && (await call('/api/sales/products?from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'))).body.items.length === 0);
+    ok('แถวนอกช่วงไม่รับ', (await P([{ date: '2026-12-01', sku: 'S1', qty: 1, sales: 1 }])).status === 400);
+    ok('สินค้าวันเดียวกันซ้ำไม่รับ', (await P([{ date: '2026-11-07', sku: 'S1', sales: 1 }, { date: '2026-11-07', sku: 'S1', sales: 2 }])).status === 400);
+    ok('ไม่ระบุร้านไม่รับ', (await P([], { shop: '' })).status === 400);
+    ok('ไม่มีกุญแจ → 401', (await call('/api/ingest/products', { method: 'POST', body: '{}' })).status === 401);
   } finally {
     srv.kill();
   }

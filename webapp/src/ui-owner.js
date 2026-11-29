@@ -6,7 +6,7 @@
    เปิดแบบไม่มีเซิร์ฟเวอร์ (เก็บในเบราว์เซอร์) ไม่มีรหัสให้แยก — ค่าแอดเก็บในเบราว์เซอร์เครื่องนั้น (ยอดขายจาก SellerHub ต้องมีเซิร์ฟเวอร์)
    =================================================================== */
 /* basis: '' = เลือกให้เอง (มียอดจาก SellerHub ในงวด = ใช้ยอดนั้น) · 'sellerhub' · 'books' */
-const OWNER = { key: '', ads: [], sales: [], loading: false, error: '', salesError: '', pick: [], basis: '', widget: undefined };
+const OWNER = { key: '', ads: [], sales: [], products: [], loading: false, error: '', salesError: '', pick: [], basis: '', widget: undefined };
 function ownerVisible() { return SYNC.mode !== 'server' || SYNC.role === 'owner'; }
 const adsLocalKey = () => 'financii.ads.' + SYNC.book;
 function adsLocalAll() { try { return JSON.parse(lsGet(adsLocalKey()) || '[]'); } catch (e) { return []; } }
@@ -27,6 +27,14 @@ async function ownerSalesFetch(from, to) {
   if (!r.ok) throw new Error((b && b.error && b.error.message) || 'อ่านยอดขายจาก SellerHub ไม่ได้ (HTTP ' + r.status + ')');
   return b.items || [];
 }
+/** ยอดขายรายสินค้าที่ SellerHub ส่งมา — มีเฉพาะเมื่อเปิดผ่านเซิร์ฟเวอร์ */
+async function ownerProductsFetch(from, to) {
+  if (SYNC.mode !== 'server') return [];
+  const r = await fetch('/api/sales/products?book=' + encodeURIComponent(SYNC.book) + '&from=' + from + '&to=' + to, { headers: syncHeaders() });
+  const b = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((b && b.error && b.error.message) || 'อ่านยอดขายรายสินค้าไม่ได้ (HTTP ' + r.status + ')');
+  return b.items || [];
+}
 /** โหลดค่าแอดและยอดขายจาก SellerHub ของช่วงที่ดูอยู่ — เสร็จแล้ววาดหน้าใหม่ (อันหนึ่งพัง อีกอันยังแสดงได้) */
 function ownerAdsLoad(key, from, to) {
   OWNER.loading = true;
@@ -34,9 +42,9 @@ function ownerAdsLoad(key, from, to) {
   const ads = ownerAdsFetch(from, to)
     .then(function (items) { OWNER.ads = items; OWNER.error = ''; })
     .catch(function (e) { OWNER.ads = []; OWNER.error = e.message; });
-  const sales = ownerSalesFetch(from, to)
-    .then(function (items) { OWNER.sales = items; OWNER.salesError = ''; })
-    .catch(function (e) { OWNER.sales = []; OWNER.salesError = e.message; });
+  const sales = Promise.all([ownerSalesFetch(from, to), ownerProductsFetch(from, to)])
+    .then(function (r) { OWNER.sales = r[0]; OWNER.products = r[1]; OWNER.salesError = ''; })
+    .catch(function (e) { OWNER.sales = []; OWNER.products = []; OWNER.salesError = e.message; });
   return Promise.all([ads, sales])
     .then(function () { OWNER.loading = false; if (STATE.screen === 'ownerdaily') render(); });
 }
@@ -136,7 +144,52 @@ function scOwnerDaily() {
       empty: OWNER.loading ? 'กำลังโหลด…' : 'ยังไม่มีค่าแอดในงวดนี้ — กด "+ กรอกค่าแอด" หรือให้ SellerHub ส่งเข้ามา',
     }),
   });
-  return summary + list + ownerIngestCard();
+  const detail = useSH ? ownerFeeCard(from, to, pick) + ownerProductCard(from, to, pick) : '';
+  return summary + detail + list + ownerIngestCard();
+}
+
+/** ค่าธรรมเนียม TikTok แยกหมวด ส่วนลดผู้ขาย ยกเลิก และคืนเงิน ของงวด (ร้านที่เลือก) */
+function ownerFeeCard(from, to, pick) {
+  const f = shopFeeSummary(from, to, OWNER.sales, pick);
+  const share = (x) => (f.gmv ? shareText(x / f.gmv) : '—');
+  return card({
+    title: 'ค่าธรรมเนียม ยกเลิก และคืนเงิน', sub: thPeriod(STATE.period) + ' · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน'),
+    body: kpi([
+      { label: 'ค่าธรรมเนียม TikTok', value: fmt(f.feeTotal), sub: share(f.feeTotal) + ' ของยอดขาย' },
+      { label: 'ส่วนลดผู้ขาย', value: fmt(f.sellerDiscount), sub: share(f.sellerDiscount) + ' ของยอดขาย' },
+      { label: 'ยกเลิกหลังจ่ายเงิน', value: fmt(f.cancelledGmv), sub: f.cancelledOrders.toLocaleString('th-TH') + ' ออร์เดอร์ · อยู่ในยอดขาย ไม่ได้เงิน' },
+      { label: 'คืนสินค้า / คืนเงิน', value: fmt(f.refund), sub: f.returns.toLocaleString('th-TH') + ' รายการ (ตามวันที่เปิดเรื่องคืน)' },
+    ]) + tbl({
+      cols: [{t:'ค่าธรรมเนียม'}, {t:'ยอด',a:'r'}, {t:'% ของยอดขาย',a:'r'}],
+      rows: f.fees.map((x) => [x.name, {n: x.amount}, {c: share(x.amount)}]),
+      foot: f.fees.length ? ['รวมค่าธรรมเนียม', {n: f.feeTotal}, {c: share(f.feeTotal)}] : null,
+      empty: 'ยังไม่มีค่าธรรมเนียมในงวดนี้ — ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียมจะยังไม่ขึ้น',
+    }),
+    foot: 'ตัวเลขชุดเดียวกับภาพรวมของ SellerHub ตามวันที่สั่งซื้อ · ยกเลิกหลังจ่ายเงิน TikTok นับในยอดขาย แต่ร้านไม่ได้เงิน · '
+      + 'คืนสินค้า/คืนเงิน นับตามวันที่เปิดเรื่องคืน จาก Return & Refund ของ TikTok',
+  });
+}
+
+/** ยอดขายรายสินค้าของงวด (ร้านที่เลือก) — กำไร = เงินที่ได้รับ − ต้นทุน */
+function ownerProductCard(from, to, pick) {
+  const p = shopProductSummary(from, to, OWNER.products, pick);
+  const t = p.totals;
+  const many = t.shops > 1;
+  const pct = (x) => (x === null ? '—' : (x * 100).toFixed(1) + '%');
+  return card({
+    title: 'ยอดขายรายสินค้า', sub: thPeriod(STATE.period) + ' · ' + p.rows.length + ' สินค้า' + (t.noCost ? ' · ยังไม่มีต้นทุน ' + t.noCost + ' สินค้า' : ''),
+    body: tbl({
+      cols: [{t:'สินค้า'}, {t:'ชิ้น',a:'r'}, {t:'ยอดขาย',a:'r'}, {t:'ค่าธรรมเนียม',a:'r'}, {t:'เงินที่ได้รับ',a:'r'},
+        {t:'ต้นทุน',a:'r'}, {t:'กำไร',a:'r'}, {t:'กำไร/ยอดขาย',a:'r'}],
+      rows: p.rows.map((r) => [(many ? r.shop + ' · ' : '') + r.name, {c: r.qty.toLocaleString('th-TH')}, {n: r.sales}, {n: r.fee},
+        {n: r.received}, r.cogs === null ? {c: 'ยังไม่ใส่ต้นทุน'} : {n: r.cogs}, r.profit === null ? {c: '—'} : {n: r.profit}, {c: pct(r.margin)}]),
+      foot: p.rows.length ? ['รวม', {c: t.qty.toLocaleString('th-TH')}, {n: t.sales}, {n: t.fee}, {n: t.received}, {n: t.cogs}, {n: t.profit},
+        {c: pct(t.sales ? t.profit / t.sales : null)}] : null,
+      empty: 'ยังไม่มียอดขายรายสินค้าในงวดนี้',
+    }),
+    foot: 'ตัวเลขชุดเดียวกับหน้าสินค้าของ SellerHub · ยอดขายรายสินค้าไม่รวมออร์เดอร์ที่ยกเลิกและที่ TikTok ยังไม่ส่งค่าธรรมเนียม จึงต่ำกว่ายอดขายด้านบน · '
+      + 'ต้นทุนและกำไรรวมเฉพาะสินค้าที่ใส่ต้นทุนแล้ว',
+  });
 }
 
 /** ข้อความสถานะการโหลด (ค่าแอด / ยอดขายจาก SellerHub) */
@@ -234,21 +287,27 @@ function ownerIngestCard() {
   }
   const url = location.origin + '/api/ingest/ad-spend';
   const salesUrl = location.origin + '/api/ingest/sales';
+  const productsUrl = location.origin + '/api/ingest/products';
   const sample = JSON.stringify({ book: SYNC.book, source: 'sellerhub',
     items: [{ date: TODAY, shop: 'TikTok ร้าน A', amount: 1500.5 }] }, null, 2);
   const salesSample = JSON.stringify({ book: SYNC.book, source: 'sellerhub',
-    items: [{ date: TODAY, shop: 'TikTok ร้าน A', gmv: 12500, orders: 42, received: 10120.75, cogs: 4300, pending: 3 }] }, null, 2);
+    items: [{ date: TODAY, shop: 'TikTok ร้าน A', gmv: 12500, orders: 42, received: 10120.75, cogs: 4300, pending: 3,
+      fees: [{ key: 'commission', name: 'ค่าคอมมิชชั่น', amount: 1250 }], fee_total: 1250, seller_discount: 300,
+      cancelled_orders: 1, cancelled_gmv: 290, returns: 1, refund: 290 }] }, null, 2);
   return card({
     title: 'เชื่อมกับ SellerHub', sub: SYNC.ingest ? 'เปิดรับข้อมูลแล้ว' : 'ยังไม่ได้ตั้งกุญแจ APP_INGEST_KEY ที่เซิร์ฟเวอร์',
     body: '<div class="kv">'
-      + [['ค่าแอด ส่งไปที่ (POST)', url], ['ยอดขาย ส่งไปที่ (POST)', salesUrl], ['สมุดบัญชี (book)', SYNC.book],
+      + [['ค่าแอด ส่งไปที่ (POST)', url], ['ยอดขาย ส่งไปที่ (POST)', salesUrl], ['ยอดขายรายสินค้า (POST)', productsUrl],
+        ['สมุดบัญชี (book)', SYNC.book],
         ['กุญแจ', 'ส่วนหัว Authorization: Bearer <APP_INGEST_KEY>']]
         .map((x) => '<div><span>' + esc(x[0]) + '</span><b class="mono">' + esc(x[1]) + '</b></div>').join('') + '</div>'
       + '<div class="sub-h">ตัวอย่างค่าแอดที่ส่ง</div><pre class="code-sample">' + esc(sample) + '</pre>'
       + '<div class="sub-h">ตัวอย่างยอดขายที่ส่ง</div><pre class="code-sample">' + esc(salesSample) + '</pre>',
     foot: 'วันที่ตามเวลาไทย (YYYY-MM-DD) · ส่งวันเดิมของร้านเดิมซ้ำ = แทนยอดเดิม · แถวผิดแถวเดียวไม่รับทั้งชุด · ครั้งละไม่เกิน 2,000 แถว · '
       + 'ยอดขาย: gmv ยอดขายตาม TikTok · orders จำนวนออร์เดอร์ · received เงินที่ได้รับหลังค่าธรรมเนียม · cogs ต้นทุนสินค้า · pending ออร์เดอร์ที่รอค่าธรรมเนียม · '
-      + 'ทั้งสองอย่างเห็นเฉพาะเจ้าของ ไม่อยู่ในสมุดบัญชี'
+      + 'fees ค่าธรรมเนียมแยกหมวด · cancelled_* ยกเลิกหลังจ่ายเงิน · returns/refund คืนสินค้าและเงินคืน · '
+      + 'รายสินค้า: { shop, from, to, items: [{ date, sku, name, qty, sales, received, fee, cogs }] } แทนที่ทั้งช่วงของร้านนั้น · '
+      + 'ทั้งหมดเห็นเฉพาะเจ้าของ ไม่อยู่ในสมุดบัญชี'
       + (SYNC.ingest ? '' : ' · ตั้งกุญแจที่ Railway → Variables → APP_INGEST_KEY แล้วเอากุญแจเดียวกันไปใส่ใน SellerHub'),
   });
 }
