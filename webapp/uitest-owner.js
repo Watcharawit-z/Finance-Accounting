@@ -163,6 +163,16 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
         && sh1[6] === '5,765.50' && sh1[7] === '11.34 เท่า', JSON.stringify(sh1));
       const kSH = await p.evaluate(() => document.getElementById('main').textContent);
       ok('บอกว่ายอดมาจาก SellerHub และมีออร์เดอร์ที่รอค่าธรรมเนียม 2 ออร์เดอร์', /ยอดขายจาก SellerHub/.test(kSH) && /2 ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียม/.test(kSH));
+      ok('ร้านที่มียอดขายครบ ไม่มีข้อความค่าแอดที่ไม่มียอดขายคู่', !/ซึ่งไม่มียอดขายในหน้านี้/.test(kSH));
+      /* ค่าแอดนายหน้าเข้ามาด้วย (ไม่มียอดขายใน SellerHub) */
+      await fetch(base + 'api/ingest/ad-spend', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
+        body: JSON.stringify({ source: 'affiliatehub', items: [{ date: '2026-07-10', shop: 'TikTok นายหน้า', amount: 765.5 }] }) });
+      await p.click('#main [data-act="owner:reload"]');
+      await p.waitForFunction(() => OWNER.ads.some((a) => a.shop === 'TikTok นายหน้า'), null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const kAff = await p.evaluate(() => document.getElementById('main').textContent);
+      ok('★ ทุกร้าน: บอกว่าค่าแอดรวม TikTok นายหน้า 765.50 ที่ไม่มียอดขายคู่ · ที่มาเป็น AffiliateHub', /TikTok นายหน้า 765\.50 ซึ่งไม่มียอดขายในหน้านี้/.test(kAff)
+        && /AffiliateHub \(ผ่าน SellerHub\)/.test(kAff));
       await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok ร้าน B') + '"]');
       await p.waitForTimeout(150);
       const shB = await shRow();
@@ -170,8 +180,8 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.click('#main [data-act="ownshop:"]');
       await p.click('#main [data-act="ownbasis:books"]');
       await p.waitForTimeout(150);
-      ok('★ สลับไปยอดขายตามบัญชีได้ (สมุดว่าง ยอดขาย 0 ค่าแอดยังอยู่)', await p.evaluate(() => /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)
-        && /1,234\.50/.test(document.querySelector('#main .kpis').textContent)));
+      ok('★ สลับไปยอดขายตามบัญชีได้ (สมุดว่าง ยอดขาย 0 ค่าแอดทุกร้านรวมนายหน้า 2,000)', await p.evaluate(() => /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)
+        && /2,000\.00/.test(document.querySelector('#main .kpis').textContent)));
       await p.click('#main [data-act="ownbasis:sellerhub"]');
       await p.waitForTimeout(150);
       await p.click('#main [data-act="owner:logout"]');
