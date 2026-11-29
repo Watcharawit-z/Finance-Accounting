@@ -144,6 +144,15 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
       || (await call('/api/sales?from=2026-11-03&to=2026-11-03', as('เจ้าของ9999'))).body.items[0].fee_total === '0.00');
     ok('ค่าธรรมเนียมผิดรูปแบบไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
       body: JSON.stringify({ items: [{ date: '2026-11-06', shop: 'A', gmv: 1, fees: [{ amount: 5 }] }] }) })).status === 400);
+    const ka = await call('/api/ingest/sales', { method: 'POST', headers: K, body: JSON.stringify({ source: 'affiliatehub', items: [
+      { date: '2026-11-05', shop: 'TikTok นายหน้า', kind: 'affiliate', gmv: 50000, received: 6000 }] }) });
+    const kaGet = await call('/api/sales?from=2026-11-05&to=2026-11-05', as('เจ้าของ9999'));
+    const kaRow = kaGet.body.items.find((x) => x.shop === 'TikTok นายหน้า');
+    ok('★ รับยอดของช่องนายหน้า (kind affiliate: ค่าคอมเป็นเงินที่ได้รับ) แยกจากร้าน', ka.status === 200 && kaRow && kaRow.kind === 'affiliate'
+      && kaRow.received === '6000.00' && kaRow.source === 'affiliatehub'
+      && kaGet.body.items.find((x) => x.shop === 'TikTok ร้าน A').kind === 'shop', JSON.stringify(kaRow));
+    ok('kind อื่นไม่รับ', (await call('/api/ingest/sales', { method: 'POST', headers: K,
+      body: JSON.stringify({ items: [{ date: '2026-11-05', shop: 'X', kind: 'agency', gmv: 1 }] }) })).status === 400);
     const P = (items, extra) => call('/api/ingest/products', { method: 'POST', headers: K,
       body: JSON.stringify(Object.assign({ shop: 'TikTok ร้าน A', from: '2026-11-01', to: '2026-11-30', items }, extra || {})) });
     const p1 = await P([

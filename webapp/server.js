@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
 const widget = require('./widget');
+const affiliatehub = require('./affiliatehub');
 
 const PORT = Number(process.env.PORT || 3000);
 const PASSCODE = String(process.env.APP_PASSCODE || '');
@@ -184,7 +185,7 @@ async function api(req, res, url, query) {
   }
 
   if (url === '/api/me' && req.method === 'GET') {
-    return json(res, 200, { role, ownerLogin: Boolean(OWNER_PASSCODE), ingest: Boolean(INGEST_KEY),
+    return json(res, 200, { role, ownerLogin: Boolean(OWNER_PASSCODE), ingest: Boolean(INGEST_KEY), affiliatehub: affiliatehub.enabled(),
       teamPassSet: teamPassSet(), teamPassFrom: PASSCODE ? 'env' : TEAM ? 'app' : null });
   }
   /* เจ้าของตั้ง/เปลี่ยนรหัสทีมบัญชีจากหน้าตั้งค่า — ทุกเครื่องที่ใช้รหัสเดิมต้องเข้าใหม่ */
@@ -254,6 +255,18 @@ async function api(req, res, url, query) {
     if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
     const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
     return json(res, 200, { book, items: await store.salesList(book, day('from'), day('to')) });
+  }
+
+  /* ฝั่งนายหน้าจาก AffiliateHub — สถานะการดึงล่าสุด และสั่งดึงย้อนหลังเต็มช่วงตอนนี้ (เฉพาะเจ้าของ) */
+  if (url === '/api/affiliatehub' || url === '/api/affiliatehub/run') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
+    if (url === '/api/affiliatehub' && req.method === 'GET') return json(res, 200, affiliatehub.status());
+    if (url === '/api/affiliatehub/run' && req.method === 'POST') {
+      if (!affiliatehub.enabled()) return json(res, 409, { error: { code: 'NOT_CONFIGURED', message: 'ยังไม่ได้ตั้ง AFFILIATEHUB_API_BASE และ AFFILIATEHUB_API_KEY ที่เซิร์ฟเวอร์' } });
+      await affiliatehub.tick(true);
+      return json(res, 200, affiliatehub.status());
+    }
+    return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
   }
 
   if (url === '/api/sales/products') {
@@ -383,6 +396,10 @@ store.init()
         + (on ? 'ฐานข้อมูลบนเซิร์ฟเวอร์ · รองรับหลายบริษัท' : 'เบราว์เซอร์ของผู้ใช้')
         + (needsPass() ? ' · ต้องใส่รหัสผ่าน' : '') + (OWNER_PASSCODE ? ' · มีรหัสเจ้าของ' : '')
         + (INGEST_KEY ? ' · รับค่าแอดและยอดขายจากระบบอื่นได้' : ''));
+      /* ฝั่งนายหน้า: ดึงจาก AffiliateHub เองเมื่อตั้งกุญแจไว้ (ต้องมีฐานข้อมูล) */
+      if (on && affiliatehub.start()) {
+        console.log('ดึงฝั่งนายหน้าจาก AffiliateHub ทุก ' + affiliatehub.status().everyMinutes + ' นาที');
+      }
       if (process.env.APP_OWNER_PASSCODE && !OWNER_PASSCODE) {
         console.warn('★ APP_OWNER_PASSCODE ซ้ำกับ APP_PASSCODE — ปิดสิทธิ์เจ้าของไว้ ตั้งรหัสเจ้าของให้ต่างจากรหัสร่วม');
       }
