@@ -155,12 +155,25 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
   const fresh = OWNER.sales.filter((x) => !pick.length || pick.indexOf(x.shop) >= 0).map((x) => String(x.updatedAt || '')).sort().pop();
   const pending = t.pending ? '<div class="note">มี ' + t.pending.toLocaleString('th-TH') + ' ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียมมา'
     + ' — อยู่ในยอดขายแล้ว แต่ยังไม่อยู่ในเงินที่ได้รับและต้นทุนสินค้า</div>' : '';
+  /* ทุกร้าน: ค่าแอดของรายการที่ไม่มียอดขายในหน้านี้ (เช่น TikTok นายหน้า — รายได้เป็นค่าคอม ไม่ได้มาจาก SellerHub)
+     รวมอยู่ในค่าแอดและกำไร แต่ไม่มียอดขายคู่กัน บอกไว้ให้รู้ว่า ROAS ทุกร้านต่ำลงเพราะอะไร */
+  const sellers = new Set(OWNER.sales.filter((x) => x.date >= from && x.date <= to).map((x) => x.shop));
+  const other = {};
+  if (!pick.length) {
+    OWNER.ads.forEach(function (a) {
+      if (a.date < from || a.date > to || sellers.has(a.shop)) return;
+      other[a.shop] = (other[a.shop] || 0) + M(String(a.amount));
+    });
+  }
+  const otherShops = Object.keys(other).filter((k) => other[k]).sort();
+  const otherNote = otherShops.length ? '<div class="note">ค่าแอดรวม ' + otherShops.map((k) => esc(k) + ' ' + fmt(other[k])).join(' · ')
+    + ' ซึ่งไม่มียอดขายในหน้านี้ — เลือกร้านด้านบนเพื่อดูเฉพาะร้าน</div>' : '';
   return card({
     title: 'ยอดขาย กำไร เทียบค่าแอด รายวัน',
     sub: thPeriod(STATE.period) + ' · ยอดขายจาก SellerHub · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน')
       + (fresh ? ' · อัปเดต ' + ownerStamp(fresh) : ''),
     actions, filters,
-    body: ownerLoadNote() + pending + kpi([
+    body: ownerLoadNote() + pending + otherNote + kpi([
       { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
       { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
       { label: 'ต้นทุนสินค้า', value: fmt(t.cogs), sub: 'ตามที่ตั้งไว้ใน SellerHub' },
