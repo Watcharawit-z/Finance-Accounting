@@ -11577,6 +11577,7 @@ const SYNC = {
   role: null,             // staff | owner — เซิร์ฟเวอร์บอกตามรหัสที่ใช้เข้า (ui-owner.js)
   ownerLogin: false,      // เซิร์ฟเวอร์ตั้งรหัสเจ้าของไว้
   ingest: false,          // เซิร์ฟเวอร์รับค่าแอดจากระบบอื่นได้ (ตั้ง APP_INGEST_KEY แล้ว)
+  affiliatehub: false,    // เซิร์ฟเวอร์ดึงฝั่งนายหน้าจาก AffiliateHub เอง (ตั้ง AFFILIATEHUB_API_KEY แล้ว)
   build: '',              // รุ่นของหน้าเว็บที่โหลดมา · newBuild = รุ่นใหม่ที่เจอบนเซิร์ฟเวอร์ (แถบให้รีเฟรช)
   newBuild: '',
   buildWatch: null,
@@ -11824,6 +11825,7 @@ async function syncMe() {
     SYNC.role = b.role || null;
     SYNC.ownerLogin = Boolean(b.ownerLogin);
     SYNC.ingest = Boolean(b.ingest);
+    SYNC.affiliatehub = Boolean(b.affiliatehub);
     SYNC.teamPassSet = b.teamPassSet !== false;
     SYNC.teamPassFrom = b.teamPassFrom || null;
   } catch (e) { SYNC.role = null; }
@@ -23530,11 +23532,11 @@ EXTRA_INPUT.push(function (t) {
    เปิดแบบไม่มีเซิร์ฟเวอร์ (เก็บในเบราว์เซอร์) ไม่มีรหัสให้แยก — ค่าแอดเก็บในเบราว์เซอร์เครื่องนั้น (ยอดขายจาก SellerHub ต้องมีเซิร์ฟเวอร์)
    =================================================================== */
 /* basis: '' = เลือกให้เอง (มียอดจาก SellerHub ในงวด = ใช้ยอดนั้น) · 'sellerhub' · 'books' */
-const OWNER = { key: '', ads: [], sales: [], products: [], loading: false, error: '', salesError: '', pick: [], basis: '', widget: undefined };
+const OWNER = { key: '', ads: [], sales: [], products: [], ah: undefined, loading: false, error: '', salesError: '', pick: [], basis: '', widget: undefined };
 function ownerVisible() { return SYNC.mode !== 'server' || SYNC.role === 'owner'; }
 const adsLocalKey = () => 'financii.ads.' + SYNC.book;
 function adsLocalAll() { try { return JSON.parse(lsGet(adsLocalKey()) || '[]'); } catch (e) { return []; } }
-const AD_SOURCE = { manual: 'กรอกเอง', ingest: 'ระบบอื่นส่งมา', sellerhub: 'SellerHub', affiliatehub: 'AffiliateHub (ผ่าน SellerHub)' };
+const AD_SOURCE = { manual: 'กรอกเอง', ingest: 'ระบบอื่นส่งมา', sellerhub: 'SellerHub', affiliatehub: 'AffiliateHub' };
 
 async function ownerAdsFetch(from, to) {
   if (SYNC.mode !== 'server') return adsLocalAll().filter((a) => a.date >= from && a.date <= to);
@@ -23650,8 +23652,11 @@ function scOwnerDaily() {
   const pick = OWNER.pick.filter((s) => shops.indexOf(s) >= 0);
   const hasSales = OWNER.sales.some((x) => x.date >= from && x.date <= to);
   const useSH = OWNER.basis === 'sellerhub' || (OWNER.basis === '' && hasSales);
+  /* ฝั่งร้านมาจาก SellerHub · ฝั่งนายหน้ามาจาก AffiliateHub (kind affiliate) — เว็บบัญชีเป็นศูนย์กลางของทั้งสองฝั่ง */
+  const hasAff = OWNER.sales.some((x) => x.kind === 'affiliate' && x.date >= from && x.date <= to);
   const basisChips = hasSales || OWNER.basis === 'sellerhub'
-    ? '<div class="chips">' + chip('ownbasis:sellerhub', 'ยอดขายจาก SellerHub', useSH) + chip('ownbasis:books', 'ยอดขายตามบัญชี', !useSH) + '</div>' : '';
+    ? '<div class="chips">' + chip('ownbasis:sellerhub', hasAff ? 'ยอดขายจาก SellerHub · AffiliateHub' : 'ยอดขายจาก SellerHub', useSH)
+      + chip('ownbasis:books', 'ยอดขายตามบัญชี', !useSH) + '</div>' : '';
   const shopChips = shops.length > 1 ? '<div class="chips">' + chip('ownshop:', 'ทุกร้าน', !pick.length)
     + shops.map((s) => chip('ownshop:' + encodeURIComponent(s), s, pick.indexOf(s) >= 0)).join('') + '</div>' : '';
   const actions = btn('owner:ad', '+ กรอกค่าแอด', 'primary') + btn('owner:reload', useSH ? 'ดึงข้อมูลล่าสุด' : 'ดึงค่าแอดล่าสุด')
@@ -23669,7 +23674,44 @@ function scOwnerDaily() {
     }),
   });
   const detail = useSH ? ownerFeeCard(from, to, pick) + ownerProductCard(from, to, pick) : '';
-  return summary + detail + list + ownerIngestCard();
+  return summary + detail + list + ownerAffiliateHubCard() + ownerIngestCard();
+}
+
+/* ---------- ฝั่งนายหน้าจาก AffiliateHub (เว็บบัญชีดึงเอง ไม่ผ่าน SellerHub) ---------- */
+const ahApi = (method, path) => fetch(path, { method, headers: syncHeaders() })
+  .then(function (r) { return r.json().catch(() => null).then(function (b) {
+    if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
+    return b;
+  }); });
+function ownerAffiliateHubCard() {
+  if (SYNC.mode !== 'server' || SYNC.role !== 'owner') return '';
+  if (!SYNC.affiliatehub) {
+    return card({ title: 'เชื่อมกับ AffiliateHub (ฝั่งนายหน้า)', sub: 'ยังไม่ได้ตั้งกุญแจ',
+      body: '<div class="kv">' + [['ตั้งที่ Railway → Variables', 'AFFILIATEHUB_API_BASE · AFFILIATEHUB_API_KEY']]
+        .map((x) => '<div><span>' + esc(x[0]) + '</span><b class="mono">' + esc(x[1]) + '</b></div>').join('') + '</div>',
+      foot: 'ค่าแอดและค่าคอมของช่องนายหน้าเป็นของ AffiliateHub — เว็บบัญชีดึงเองด้วยกุญแจจาก AffiliateHub → จัดการ → API ค่าแอด · '
+        + 'ช่องของร้านมาทาง SellerHub · ช่องของลูกค้าไม่เข้า' });
+  }
+  if (OWNER.ah === undefined) {
+    OWNER.ah = null;
+    ahApi('GET', '/api/affiliatehub').then(function (b) { OWNER.ah = b; render(); })
+      .catch(function (e) { OWNER.ah = { ok: false, error: e.message }; render(); });
+  }
+  const st = OWNER.ah;
+  const state = st === null ? 'กำลังตรวจ…' : !st.at ? 'รอรอบแรก' : st.ok === false ? 'ดึงไม่สำเร็จ: ' + st.error
+    : 'ดึงล่าสุด ' + ownerStamp(st.at) + (st.commissionError ? ' · ค่าคอม: ' + st.commissionError : '');
+  return card({
+    title: 'เชื่อมกับ AffiliateHub (ฝั่งนายหน้า)', sub: st && st.ok === false ? 'มีปัญหา' : 'ดึงเองทุก ' + ((st && st.everyMinutes) || 5) + ' นาที',
+    actions: btn('ah:run', 'ดึงตอนนี้'),
+    body: '<div class="kv">'
+      + [['สถานะ', state], ['รายการ', (st && st.label) || 'TikTok นายหน้า'],
+        ['ช่วงล่าสุด', st && st.from ? thDateNum(st.from) + ' – ' + thDateNum(st.to) : '—'],
+        ['ค่าแอดนายหน้า (ช่วงล่าสุด)', st && st.at ? fmt(M(String(st.spend || 0))) : '—'],
+        ['ค่าคอมนายหน้า (ช่วงล่าสุด)', st && st.at ? fmt(M(String(st.commission || 0))) : '—']]
+        .map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>',
+    foot: 'ค่าแอดและค่าคอมของช่องที่ AffiliateHub ตั้งเป็นนายหน้า · ช่องของร้านมาทาง SellerHub · ช่องของลูกค้าไม่เข้า · '
+      + 'ทุก 5 นาทีอ่าน 7 วันล่าสุด ทุกชั่วโมงอ่านย้อนหลัง 45 วัน',
+  });
 }
 
 /** ค่าธรรมเนียม TikTok แยกหมวด ส่วนลดผู้ขาย ยกเลิก และคืนเงิน ของงวด (ร้านที่เลือก) */
@@ -23747,15 +23789,16 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
     + ' ซึ่งไม่มียอดขายในหน้านี้ — เลือกร้านด้านบนเพื่อดูเฉพาะร้าน</div>' : '';
   return card({
     title: 'ยอดขาย กำไร เทียบค่าแอด รายวัน',
-    sub: thPeriod(STATE.period) + ' · ยอดขายจาก SellerHub · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน')
+    sub: thPeriod(STATE.period) + ' · ยอดขายจาก SellerHub' + (t.affGmv || t.affReceived ? ' · นายหน้าจาก AffiliateHub' : '')
+      + ' · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน')
       + (fresh ? ' · อัปเดต ' + ownerStamp(fresh) : ''),
     actions, filters,
     body: ownerLoadNote() + pending + otherNote + kpi([
       { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.affGmv
-        ? 'รวมช่องนายหน้า ' + fmt(t.affGmv) + ' · ' + t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ของร้าน'
+        ? 'รวมช่องนายหน้า (AffiliateHub) ' + fmt(t.affGmv) + ' · ' + t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ของร้าน'
         : t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
       { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: t.affReceived
-        ? 'รวมค่าคอมนายหน้า ' + fmt(t.affReceived)
+        ? 'รวมค่าคอมนายหน้า (AffiliateHub) ' + fmt(t.affReceived)
         : 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
       { label: 'ต้นทุนสินค้า', value: fmt(t.cogs), sub: 'ตามที่ตั้งไว้ใน SellerHub' },
       { label: 'ค่าแอด', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของยอดขาย' },
@@ -23771,10 +23814,11 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
         {c: roasText(t.roas)}, {c: shareText(t.adShare)}],
       empty: 'ยังไม่มีวันในงวดนี้',
     }),
-    foot: 'ยอดขาย เงินที่ได้รับ และต้นทุนสินค้า มาจาก SellerHub (ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี) · '
+    foot: 'ฝั่งร้าน (ยอดขาย เงินที่ได้รับ ต้นทุนสินค้า ค่าแอดร้าน) มาจาก SellerHub · ฝั่งนายหน้า (ค่าแอดและค่าคอมของช่องนายหน้า) มาจาก AffiliateHub · '
+      + 'ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี · '
       + 'ยอดขาย = ยอดตาม TikTok รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน · เงินที่ได้รับ = หลังหักค่าธรรมเนียมแพลตฟอร์ม ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ · '
       + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · '
-      + 'ช่องนายหน้า (TikTok นายหน้า): ยอดขาย = ยอดที่ช่องขายสินค้าของร้านอื่นได้ เงินที่ได้รับ = ค่าคอม (ประมาณการของ TikTok จนกว่าจะปิดยอด) ไม่มีต้นทุนสินค้า · '
+      + 'นายหน้า: ยอดขาย = ยอดที่ช่องนายหน้าขายสินค้าของร้านอื่นได้ เงินที่ได้รับ = ค่าคอม (ประมาณการของ TikTok จนกว่าจะปิดยอด) ไม่มีต้นทุนสินค้า · '
       + 'วันล่าสุดอยู่บนสุด',
   });
 }
@@ -24012,6 +24056,15 @@ function modalOwnerLogin() {
 }
 
 EXTRA_DISPATCH.push(function (head, rest, arg) {
+  if (head === 'ah') {
+    if (SYNC.role !== 'owner') return true;
+    OWNER.ah = null; render();
+    ahApi('POST', '/api/affiliatehub/run')
+      .then(function (b) { OWNER.ah = b; OWNER.key = ''; render();
+        toast(b.ok === false ? 'ดึงจาก AffiliateHub ไม่สำเร็จ' : 'ดึงจาก AffiliateHub แล้ว', b.ok === false ? 'err' : 'ok', b.error || ''); })
+      .catch(function (e) { OWNER.ah = { ok: false, error: e.message, at: new Date().toISOString() }; render(); toast(e.message, 'err'); });
+    return true;
+  }
   if (head === 'ownbasis') {
     OWNER.basis = arg === 'books' ? 'books' : 'sellerhub';
     render();

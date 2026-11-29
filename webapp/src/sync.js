@@ -13,6 +13,7 @@ const SYNC = {
   role: null,             // staff | owner — เซิร์ฟเวอร์บอกตามรหัสที่ใช้เข้า (ui-owner.js)
   ownerLogin: false,      // เซิร์ฟเวอร์ตั้งรหัสเจ้าของไว้
   ingest: false,          // เซิร์ฟเวอร์รับค่าแอดจากระบบอื่นได้ (ตั้ง APP_INGEST_KEY แล้ว)
+  affiliatehub: false,    // เซิร์ฟเวอร์ดึงฝั่งนายหน้าจาก AffiliateHub เอง (ตั้ง AFFILIATEHUB_API_KEY แล้ว)
   build: '',              // รุ่นของหน้าเว็บที่โหลดมา · newBuild = รุ่นใหม่ที่เจอบนเซิร์ฟเวอร์ (แถบให้รีเฟรช)
   newBuild: '',
   buildWatch: null,
@@ -260,6 +261,7 @@ async function syncMe() {
     SYNC.role = b.role || null;
     SYNC.ownerLogin = Boolean(b.ownerLogin);
     SYNC.ingest = Boolean(b.ingest);
+    SYNC.affiliatehub = Boolean(b.affiliatehub);
     SYNC.teamPassSet = b.teamPassSet !== false;
     SYNC.teamPassFrom = b.teamPassFrom || null;
   } catch (e) { SYNC.role = null; }

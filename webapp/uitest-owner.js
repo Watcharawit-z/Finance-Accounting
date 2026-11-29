@@ -141,6 +141,8 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const ow = await p.evaluate(() => ({ nav: Array.from(document.querySelectorAll('#nav .nav-i')).some((e) => /ค่าแอด/.test(e.textContent)),
         list: document.getElementById('main').textContent }));
       ok('★ เข้าด้วยรหัสเจ้าของ: มีเมนู เห็นค่าแอดที่ SellerHub ส่งมา 1,234.50', ow.nav && /1,234\.50/.test(ow.list) && /SellerHub/.test(ow.list));
+      ok('★ การ์ดเชื่อม AffiliateHub (ฝั่งนายหน้า) แยกจาก SellerHub บอกว่ายังไม่ได้ตั้งกุญแจ', /เชื่อมกับ AffiliateHub \(ฝั่งนายหน้า\)ยังไม่ได้ตั้งกุญแจ/.test(ow.list)
+        && /AFFILIATEHUB_API_KEY/.test(ow.list));
       ok('การ์ดเชื่อม SellerHub บอกที่อยู่ส่งข้อมูลและสมุดบัญชี', /\/api\/ingest\/ad-spend/.test(ow.list) && /\/api\/ingest\/sales/.test(ow.list)
         && /เปิดรับข้อมูลแล้ว/.test(ow.list));
       ok('ยังไม่มียอดขายจาก SellerHub → ใช้ยอดตามบัญชี ไม่มีปุ่มสลับ', await p.evaluate(() => !document.querySelector('#main [data-act="ownbasis:books"]')
@@ -172,7 +174,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.waitForTimeout(150);
       const kAff = await p.evaluate(() => document.getElementById('main').textContent);
       ok('★ ทุกร้าน: บอกว่าค่าแอดรวม TikTok นายหน้า 765.50 ที่ไม่มียอดขายคู่ · ที่มาเป็น AffiliateHub', /TikTok นายหน้า 765\.50 ซึ่งไม่มียอดขายในหน้านี้/.test(kAff)
-        && /AffiliateHub \(ผ่าน SellerHub\)/.test(kAff));
+        && /AffiliateHub/.test(kAff));
       /* ค่าคอมนายหน้าเข้ามา: ช่องนายหน้ามีรายได้คู่กับค่าแอดแล้ว */
       await fetch(base + 'api/ingest/sales', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
         body: JSON.stringify({ source: 'affiliatehub', items: [{ date: '2026-07-10', shop: 'TikTok นายหน้า', kind: 'affiliate', gmv: 20000, received: 2400 }] }) });
@@ -180,7 +182,8 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.waitForFunction(() => OWNER.sales.some((x) => x.kind === 'affiliate'), null, { timeout: 10000 });
       await p.waitForTimeout(150);
       const kCom = await p.evaluate(() => document.getElementById('main').textContent);
-      ok('★ ค่าคอมนายหน้าเข้ามาแล้ว: เงินที่ได้รับบอกว่ารวมค่าคอม 2,400 · ไม่มีข้อความค่าแอดไม่มียอดขายคู่อีก', /รวมค่าคอมนายหน้า 2,400\.00/.test(kCom)
+      ok('★ ค่าคอมนายหน้าเข้ามาแล้ว: เงินที่ได้รับบอกว่ารวมค่าคอมจาก AffiliateHub 2,400 · ไม่มีข้อความค่าแอดไม่มียอดขายคู่อีก',
+        /รวมค่าคอมนายหน้า \(AffiliateHub\) 2,400\.00/.test(kCom) && /นายหน้าจาก AffiliateHub/.test(kCom)
         && !/ซึ่งไม่มียอดขายในหน้านี้/.test(kCom), kCom.slice(0, 160));
       await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok นายหน้า') + '"]');
       await p.waitForTimeout(150);
