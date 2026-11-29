@@ -119,6 +119,32 @@ async function init() {
         updated_at  timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (book, shop, day)
       )`);
+    /* รายละเอียดของวันเดียวกัน (เพิ่มทีหลัง): ค่าธรรมเนียมแยกหมวด [{ key, name, amount }] ยอดที่ถูกหัก ·
+       ส่วนลดผู้ขาย · ยกเลิกหลังจ่ายเงิน (จำนวน ยอด) · คืนสินค้า/คืนเงินที่เปิดในวันนั้น (จำนวน ยอด) */
+    for (const col of ["fees jsonb NOT NULL DEFAULT '[]'::jsonb", 'fee_total numeric(16,2) NOT NULL DEFAULT 0',
+      'seller_discount numeric(16,2) NOT NULL DEFAULT 0', 'cancelled_orders integer NOT NULL DEFAULT 0',
+      'cancelled_gmv numeric(16,2) NOT NULL DEFAULT 0', 'returns integer NOT NULL DEFAULT 0',
+      'refund numeric(16,2) NOT NULL DEFAULT 0']) {
+      await c.query('ALTER TABLE financii_shop_sales ADD COLUMN IF NOT EXISTS ' + col);
+    }
+    /* ยอดขายรายสินค้ารายวันจาก SellerHub (ข้อมูลของเจ้าของ) — หนึ่งแถว = ร้าน วัน SKU
+       cogs null = ยังไม่ได้ใส่ต้นทุนสินค้านี้ใน SellerHub (ไม่ใช่ต้นทุนศูนย์) */
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS financii_shop_products (
+        book        text NOT NULL,
+        shop        text NOT NULL,
+        day         date NOT NULL,
+        sku         text NOT NULL,
+        name        text NOT NULL DEFAULT '',
+        qty         integer NOT NULL DEFAULT 0,
+        sales       numeric(16,2) NOT NULL DEFAULT 0,
+        received    numeric(16,2) NOT NULL DEFAULT 0,
+        fee         numeric(16,2) NOT NULL DEFAULT 0,
+        cogs        numeric(16,2),
+        source      text NOT NULL DEFAULT 'sellerhub',
+        updated_at  timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (book, shop, day, sku)
+      )`);
   });
   return true;
 }
@@ -404,9 +430,24 @@ function cleanSalesItems(items) {
       if (!Number.isInteger(n) || n < 0 || n > 100000000) throw fail('BAD_COUNT', row + label + ' ต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
       return n;
     };
+    const rawFees = x ? x.fees : undefined;
+    if (rawFees !== undefined && rawFees !== null && (!Array.isArray(rawFees) || rawFees.length > 40)) {
+      throw fail('BAD_FEES', row + 'ค่าธรรมเนียม (fees) ต้องเป็นรายการไม่เกิน 40 หมวด');
+    }
+    const fees = (rawFees || []).map(function (f, j) {
+      const key = String((f && f.key) || '').trim().slice(0, 40);
+      const n = Number(f && f.amount);
+      if (!key || !isFinite(n) || Math.abs(n) > 9999999999) throw fail('BAD_FEES', row + 'ค่าธรรมเนียมหมวดที่ ' + (j + 1) + ' ต้องมี key และ amount เป็นตัวเลข');
+      return { key, name: String((f && f.name) || key).trim().slice(0, 80), amount: Math.round(n * 100) / 100 };
+    });
     return { day, shop, gmv: money('gmv', 'ยอดขาย (gmv)', false, true), orders: count('orders', 'จำนวนออร์เดอร์ (orders)'),
       received: money('received', 'เงินที่ได้รับ (received)', true, false), cogs: money('cogs', 'ต้นทุนสินค้า (cogs)', false, false),
-      pending: count('pending', 'ออร์เดอร์ที่รอค่าธรรมเนียม (pending)') };
+      pending: count('pending', 'ออร์เดอร์ที่รอค่าธรรมเนียม (pending)'),
+      fees, fee_total: money('fee_total', 'ค่าธรรมเนียมรวม (fee_total)', true, false),
+      seller_discount: money('seller_discount', 'ส่วนลดผู้ขาย (seller_discount)', true, false),
+      cancelled_orders: count('cancelled_orders', 'ออร์เดอร์ที่ยกเลิก (cancelled_orders)'),
+      cancelled_gmv: money('cancelled_gmv', 'ยอดที่ยกเลิก (cancelled_gmv)', false, false),
+      returns: count('returns', 'รายการคืน (returns)'), refund: money('refund', 'ยอดคืนเงิน (refund)', false, false) };
   });
 }
 /** ยอดขายจาก SellerHub ของสมุดเล่มหนึ่ง ช่วงวันที่ที่ขอ (รวมทั้งสองวัน) */
@@ -414,12 +455,16 @@ async function salesList(book, from, to) {
   return withClient(async function (c) {
     const r = await c.query(`
       SELECT shop, to_char(day, 'YYYY-MM-DD') AS day, gmv::text AS gmv, orders, received::text AS received,
-             cogs::text AS cogs, pending, source, updated_at
+             cogs::text AS cogs, pending, source, updated_at, fees, fee_total::text AS fee_total,
+             seller_discount::text AS seller_discount, cancelled_orders, cancelled_gmv::text AS cancelled_gmv,
+             returns, refund::text AS refund
         FROM financii_shop_sales
        WHERE book = $1 AND ($2::date IS NULL OR day >= $2::date) AND ($3::date IS NULL OR day <= $3::date)
        ORDER BY day, shop`, [book, from || null, to || null]);
     return r.rows.map((x) => ({ date: x.day, shop: x.shop, gmv: x.gmv, orders: Number(x.orders), received: x.received,
-      cogs: x.cogs, pending: Number(x.pending), source: x.source, updatedAt: x.updated_at }));
+      cogs: x.cogs, pending: Number(x.pending), source: x.source, updatedAt: x.updated_at,
+      fees: Array.isArray(x.fees) ? x.fees : [], fee_total: x.fee_total, seller_discount: x.seller_discount,
+      cancelled_orders: Number(x.cancelled_orders), cancelled_gmv: x.cancelled_gmv, returns: Number(x.returns), refund: x.refund }));
   });
 }
 /** เขียนยอดขายทีละหลายแถวในรายการเดียว — ส่งวันเดิมของร้านเดิมซ้ำ = แทนที่ (เงินที่ได้รับเปลี่ยนตามที่ TikTok ปิดยอด) */
@@ -432,12 +477,18 @@ async function salesUpsert(book, items, source) {
     try {
       for (const x of rows) {
         await c.query(`
-          INSERT INTO financii_shop_sales (book, shop, day, gmv, orders, received, cogs, pending, source, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+          INSERT INTO financii_shop_sales (book, shop, day, gmv, orders, received, cogs, pending, source, updated_at,
+                                           fees, fee_total, seller_discount, cancelled_orders, cancelled_gmv, returns, refund)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, $12, $13, $14, $15, $16)
           ON CONFLICT (book, shop, day) DO UPDATE
             SET gmv = EXCLUDED.gmv, orders = EXCLUDED.orders, received = EXCLUDED.received, cogs = EXCLUDED.cogs,
-                pending = EXCLUDED.pending, source = EXCLUDED.source, updated_at = now()`,
-          [book, x.shop, x.day, x.gmv.toFixed(2), x.orders, x.received.toFixed(2), x.cogs.toFixed(2), x.pending, src]);
+                pending = EXCLUDED.pending, source = EXCLUDED.source, updated_at = now(),
+                fees = EXCLUDED.fees, fee_total = EXCLUDED.fee_total, seller_discount = EXCLUDED.seller_discount,
+                cancelled_orders = EXCLUDED.cancelled_orders, cancelled_gmv = EXCLUDED.cancelled_gmv,
+                returns = EXCLUDED.returns, refund = EXCLUDED.refund`,
+          [book, x.shop, x.day, x.gmv.toFixed(2), x.orders, x.received.toFixed(2), x.cogs.toFixed(2), x.pending, src,
+            JSON.stringify(x.fees), x.fee_total.toFixed(2), x.seller_discount.toFixed(2), x.cancelled_orders,
+            x.cancelled_gmv.toFixed(2), x.returns, x.refund.toFixed(2)]);
       }
       await c.query('COMMIT');
       return { saved: rows.length };
@@ -448,6 +499,84 @@ async function salesUpsert(book, items, source) {
   });
 }
 
+/* ---------- ยอดขายรายสินค้ารายวันจาก SellerHub ---------- */
+const isDay = (day) => { const d = new Date(day + 'T00:00:00Z'); return /^\d{4}-\d{2}-\d{2}$/.test(day) && !isNaN(d) && d.toISOString().slice(0, 10) === day; };
+/** ตรวจคำขอแทนที่ยอดขายรายสินค้า: ร้านหนึ่ง ช่วงวันหนึ่ง แทนที่ทั้งช่วง (ช่วงที่ไม่มีแถว = ล้างช่วงนั้น)
+    แถวผิดแถวเดียวไม่รับทั้งชุด · ทุกแถวต้องเป็นร้านเดียวกันและอยู่ในช่วง */
+function cleanProductBatch(body) {
+  const b = body || {};
+  const shop = String(b.shop || '').trim().slice(0, 80);
+  const from = String(b.from || ''), to = String(b.to || '');
+  if (!shop) throw fail('BAD_BODY', 'ต้องระบุร้าน (shop)');
+  if (!isDay(from) || !isDay(to) || to < from) throw fail('BAD_DATE', 'ช่วงวันที่ (from, to) ต้องเป็น YYYY-MM-DD และ from ไม่หลัง to');
+  if ((Date.parse(to) - Date.parse(from)) / 86400000 > 400) throw fail('BAD_DATE', 'ช่วงวันที่ยาวเกิน 400 วัน');
+  const items = b.items === undefined ? [] : b.items;
+  if (!Array.isArray(items)) throw fail('BAD_BODY', 'items ต้องเป็นรายการ');
+  if (items.length > MAX_AD_ITEMS) throw fail('TOO_MANY', 'ส่งได้ครั้งละไม่เกิน ' + MAX_AD_ITEMS + ' แถว');
+  const seen = new Set();
+  const rows = items.map(function (x, i) {
+    const row = 'แถวที่ ' + (i + 1) + ': ';
+    const day = String((x && x.date) || '');
+    if (!isDay(day) || day < from || day > to) throw fail('BAD_DATE', row + 'วันที่ต้องอยู่ในช่วง ' + from + ' ถึง ' + to);
+    if (x.shop !== undefined && String(x.shop).trim().slice(0, 80) !== shop) throw fail('BAD_BODY', row + 'ร้านต้องเป็น ' + shop);
+    const sku = String((x && x.sku) || '').trim().slice(0, 80);
+    if (!sku) throw fail('BAD_BODY', row + 'ต้องมีรหัสสินค้า (sku)');
+    if (seen.has(day + '|' + sku)) throw fail('BAD_BODY', row + 'สินค้า ' + sku + ' วันที่ ' + day + ' ซ้ำ');
+    seen.add(day + '|' + sku);
+    const num = function (k, label, neg, nullable) {
+      const raw = x[k];
+      if (raw === null && nullable) return null;
+      if (raw === undefined || raw === null || raw === '') return 0;
+      const n = Number(raw);
+      if (!isFinite(n) || (!neg && n < 0) || Math.abs(n) > 9999999999) throw fail('BAD_AMOUNT', row + label + ' ต้องเป็นตัวเลข' + (neg ? '' : 'ตั้งแต่ 0 ขึ้นไป'));
+      return Math.round(n * 100) / 100;
+    };
+    const qty = Number(x.qty === undefined || x.qty === null || x.qty === '' ? 0 : x.qty);
+    if (!Number.isInteger(qty) || qty < 0 || qty > 100000000) throw fail('BAD_COUNT', row + 'จำนวนชิ้น (qty) ต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
+    return { day, sku, name: String(x.name || sku).trim().slice(0, 160), qty,
+      sales: num('sales', 'ยอดขาย (sales)', false), received: num('received', 'เงินที่ได้รับ (received)', true),
+      fee: num('fee', 'ค่าธรรมเนียม (fee)', true), cogs: num('cogs', 'ต้นทุน (cogs)', false, true) };
+  });
+  return { shop, from, to, rows };
+}
+/** แทนที่ยอดขายรายสินค้าของร้านหนึ่งทั้งช่วงวัน ในรายการเดียว — ไม่มีจังหวะที่ช่วงนั้นว่างหรือซ้ำ */
+async function productsReplace(book, body, source) {
+  if (!validBook(book)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
+  const p = cleanProductBatch(body);
+  const src = String(source || 'sellerhub').slice(0, 40);
+  return withClient(async function (c) {
+    await c.query('BEGIN');
+    try {
+      const del = await c.query('DELETE FROM financii_shop_products WHERE book = $1 AND shop = $2 AND day >= $3 AND day <= $4',
+        [book, p.shop, p.from, p.to]);
+      for (const x of p.rows) {
+        await c.query(`
+          INSERT INTO financii_shop_products (book, shop, day, sku, name, qty, sales, received, fee, cogs, source, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())`,
+          [book, p.shop, x.day, x.sku, x.name, x.qty, x.sales.toFixed(2), x.received.toFixed(2), x.fee.toFixed(2),
+            x.cogs === null ? null : x.cogs.toFixed(2), src]);
+      }
+      await c.query('COMMIT');
+      return { saved: p.rows.length, replaced: del.rowCount, shop: p.shop, from: p.from, to: p.to };
+    } catch (e) {
+      try { await c.query('ROLLBACK'); } catch (_) { /* ปิดไปแล้ว */ }
+      throw e;
+    }
+  });
+}
+async function productsList(book, from, to) {
+  return withClient(async function (c) {
+    const r = await c.query(`
+      SELECT shop, to_char(day, 'YYYY-MM-DD') AS day, sku, name, qty, sales::text AS sales, received::text AS received,
+             fee::text AS fee, cogs::text AS cogs
+        FROM financii_shop_products
+       WHERE book = $1 AND ($2::date IS NULL OR day >= $2::date) AND ($3::date IS NULL OR day <= $3::date)
+       ORDER BY day, shop, sku`, [book, from || null, to || null]);
+    return r.rows.map((x) => ({ date: x.day, shop: x.shop, sku: x.sku, name: x.name, qty: Number(x.qty), sales: x.sales,
+      received: x.received, fee: x.fee, cogs: x.cogs }));
+  });
+}
+
 async function healthy() {
   if (!enabled()) return false;
   try { await withClient((c) => c.query('SELECT 1')); return true; }
@@ -455,4 +584,5 @@ async function healthy() {
 }
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
-  adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems,
+  productsReplace, productsList, cleanProductBatch, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

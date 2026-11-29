@@ -92,7 +92,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const { Client } = require('pg');
     const c = new Client({ connectionString: process.env.DATABASE_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend, financii_shop_sales');
+    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend, financii_shop_sales, financii_shop_products');
     await c.end();
     const PORT = 3931;
     const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
@@ -173,8 +173,34 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const kAff = await p.evaluate(() => document.getElementById('main').textContent);
       ok('★ ทุกร้าน: บอกว่าค่าแอดรวม TikTok นายหน้า 765.50 ที่ไม่มียอดขายคู่ · ที่มาเป็น AffiliateHub', /TikTok นายหน้า 765\.50 ซึ่งไม่มียอดขายในหน้านี้/.test(kAff)
         && /AffiliateHub \(ผ่าน SellerHub\)/.test(kAff));
+      /* รายละเอียดการขายของร้าน A: ค่าธรรมเนียมแยกหมวด ยกเลิก คืนเงิน และรายสินค้า */
+      const H = { authorization: 'Bearer k-123', 'content-type': 'application/json' };
+      await fetch(base + 'api/ingest/sales', { method: 'POST', headers: H, body: JSON.stringify({ items: [
+        { date: '2026-07-10', shop: 'TikTok ร้าน A', gmv: 10000, orders: 40, received: 8000, cogs: 3000, pending: 2,
+          fees: [{ key: 'commission', name: 'ค่าคอมมิชชั่น', amount: 1200 }, { key: 'transaction', name: 'ค่าธรรมเนียมธุรกรรม', amount: 300 }],
+          fee_total: 1500, seller_discount: 250, cancelled_orders: 3, cancelled_gmv: 870, returns: 1, refund: 199 }] }) });
+      await fetch(base + 'api/ingest/products', { method: 'POST', headers: H, body: JSON.stringify({ shop: 'TikTok ร้าน A', from: '2026-07-01', to: '2026-07-31',
+        items: [{ date: '2026-07-10', sku: 'S1', name: 'เจลฟอกฟัน · 50 ml', qty: 20, sales: 6000, received: 5000, fee: 900, cogs: 1800 },
+          { date: '2026-07-10', sku: 'S2', name: 'สครับ', qty: 5, sales: 2500, received: 2100, fee: 350, cogs: null }] }) });
+      await p.click('#main [data-act="owner:reload"]');
+      await p.waitForFunction(() => OWNER.products.length === 2, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const cards = await p.evaluate(() => Array.from(document.querySelectorAll('#main section.card')).map((c) => c.textContent));
+      const feeCard = cards.find((t) => /ค่าธรรมเนียม ยกเลิก และคืนเงิน/.test(t)) || '';
+      ok('★ การ์ดค่าธรรมเนียม: รวม 1,500 ค่าคอม 1,200 ส่วนลดผู้ขาย 250 ยกเลิก 870 (3 ออร์เดอร์) คืนเงิน 199 (1 รายการ)',
+        /1,500\.00/.test(feeCard) && /ค่าคอมมิชชั่น1,200\.00/.test(feeCard) && /250\.00/.test(feeCard) && /870\.00/.test(feeCard)
+        && /3 ออร์เดอร์/.test(feeCard) && /199\.00/.test(feeCard) && /1 รายการ/.test(feeCard), feeCard.slice(0, 200));
+      const prodRow = (name) => p.evaluate((n) => { const sec = Array.from(document.querySelectorAll('#main section.card')).find((c) => /ยอดขายรายสินค้า/.test(c.querySelector('h2').textContent));
+        const tr = sec && Array.from(sec.querySelectorAll('tbody tr')).find((x) => x.textContent.indexOf(n) >= 0);
+        return tr ? Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim()) : null; }, name);
+      const pr1 = await prodRow('เจลฟอกฟัน');
+      ok('★ การ์ดรายสินค้า: เจลฟอกฟัน 20 ชิ้น ยอด 6,000 ได้รับ 5,000 ต้นทุน 1,800 กำไร 3,200 (53.3%)', pr1 && pr1[1] === '20' && pr1[2] === '6,000.00'
+        && pr1[4] === '5,000.00' && pr1[5] === '1,800.00' && pr1[6] === '3,200.00' && pr1[7] === '53.3%', JSON.stringify(pr1));
+      const pr2 = await prodRow('สครับ');
+      ok('สินค้าที่ยังไม่ใส่ต้นทุน: บอกว่ายังไม่ใส่ ไม่คิดกำไร', pr2 && pr2[5] === 'ยังไม่ใส่ต้นทุน' && pr2[6] === '—', JSON.stringify(pr2));
       await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok ร้าน B') + '"]');
       await p.waitForTimeout(150);
+      ok('เลือกร้าน B: การ์ดรายสินค้าว่าง (สินค้าเป็นของร้าน A)', await p.evaluate(() => /ยังไม่มียอดขายรายสินค้าในงวดนี้/.test(document.getElementById('main').textContent)));
       const shB = await shRow();
       ok('★ เลือกร้าน B: ยอดขาย 4,000 ไม่มีค่าแอด (ค่าแอดเป็นของร้าน A) กำไร 2,000', shB && shB[1] === '4,000.00' && shB[5] === '—' && shB[6] === '2,000.00', JSON.stringify(shB));
       await p.click('#main [data-act="ownshop:"]');
