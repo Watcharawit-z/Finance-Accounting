@@ -18,7 +18,7 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     const { Client } = require('pg');
     const c = new Client({ connectionString: DB_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales, financii_shop_products');
+    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales, financii_shop_products, financii_settings');
     await c.end();
   }
   const PORT = 3917;
@@ -174,6 +174,24 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     ok('สินค้าวันเดียวกันซ้ำไม่รับ', (await P([{ date: '2026-11-07', sku: 'S1', sales: 1 }, { date: '2026-11-07', sku: 'S1', sales: 2 }])).status === 400);
     ok('ไม่ระบุร้านไม่รับ', (await P([], { shop: '' })).status === 400);
     ok('ไม่มีกุญแจ → 401', (await call('/api/ingest/products', { method: 'POST', body: '{}' })).status === 401);
+
+    console.log('\n[3d] บริษัทที่รับข้อมูลจากระบบอื่น');
+    const fb0 = await call('/api/feed-book', as('เจ้าของ9999'));
+    ok('ยังไม่ได้เลือก = สมุดหลัก', fb0.status === 200 && fb0.body.book === 'default', JSON.stringify(fb0.body));
+    ok('★ รหัสร่วมดูและตั้งไม่ได้ (403)', (await call('/api/feed-book', as('ร่วม1234'))).status === 403
+      && (await call('/api/feed-book', as('ร่วม1234', { method: 'PUT', body: JSON.stringify({ book: 'x' }) }))).status === 403);
+    ok('รหัสสมุดแปลก ๆ ไม่รับ', (await call('/api/feed-book', as('เจ้าของ9999', { method: 'PUT', body: JSON.stringify({ book: '../x' }) }))).status === 400);
+    await call('/api/ads', as('เจ้าของ9999', { method: 'PUT', body: JSON.stringify({ items: [{ date: '2026-11-20', shop: 'กรอกเอง', amount: 77 }] }) }));
+    const mv = await call('/api/feed-book', as('เจ้าของ9999', { method: 'PUT', body: JSON.stringify({ book: 'co2', move: true }) }));
+    const left = await call('/api/ads?from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'));
+    const there = await call('/api/sales?book=co2&from=2026-11-01&to=2026-11-30', as('เจ้าของ9999'));
+    ok('★ ย้ายเฉพาะข้อมูลที่ระบบอื่นส่งมา ค่าแอดที่กรอกเองอยู่ที่เดิม', mv.status === 200 && mv.body.from === 'default' && mv.body.book === 'co2'
+      && mv.body.moved.sales >= 2 && left.body.items.every((x) => x.source === 'manual') && left.body.items.some((x) => x.shop === 'กรอกเอง')
+      && there.body.items.length >= 2, JSON.stringify(mv.body.moved));
+    const ing3 = await call('/api/ingest/ad-spend', { method: 'POST', headers: K, body: JSON.stringify({ items: [{ date: '2026-11-21', shop: 'TikTok ร้าน A', amount: 5 }] }) });
+    ok('★ ส่งมาโดยไม่ระบุบริษัท → เข้าบริษัทที่เลือก · ระบุมาเองยังได้ตามที่ระบุ', ing3.body.book === 'co2'
+      && (await call('/api/ingest/ad-spend', { method: 'POST', headers: K, body: JSON.stringify({ book: 'default', items: [{ date: '2026-11-21', shop: 'X', amount: 1 }] }) })).body.book === 'default');
+    ok('สถานะบอกบริษัทที่เลือก', (await call('/api/feed-book', as('เจ้าของ9999'))).body.book === 'co2');
   } finally {
     srv.kill();
   }

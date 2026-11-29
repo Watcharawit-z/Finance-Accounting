@@ -6,7 +6,10 @@
    เปิดแบบไม่มีเซิร์ฟเวอร์ (เก็บในเบราว์เซอร์) ไม่มีรหัสให้แยก — ค่าแอดเก็บในเบราว์เซอร์เครื่องนั้น (ยอดขายจาก SellerHub ต้องมีเซิร์ฟเวอร์)
    =================================================================== */
 /* basis: '' = เลือกให้เอง (มียอดจาก SellerHub ในงวด = ใช้ยอดนั้น) · 'sellerhub' · 'books' */
-const OWNER = { key: '', ads: [], sales: [], products: [], ah: undefined, loading: false, error: '', salesError: '', pick: [], basis: '', widget: undefined };
+/* tab: '' = เลือกให้เอง · shop = ร้านค้า (SellerHub) · aff = นายหน้า (AffiliateHub) · books = ตามบัญชี
+   feed = บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub { book, name } */
+const OWNER = { key: '', ads: [], sales: [], products: [], ah: undefined, feed: undefined, loading: false, error: '', salesError: '',
+  pick: [], tab: '', widget: undefined };
 function ownerVisible() { return SYNC.mode !== 'server' || SYNC.role === 'owner'; }
 const adsLocalKey = () => 'financii.ads.' + SYNC.book;
 function adsLocalAll() { try { return JSON.parse(lsGet(adsLocalKey()) || '[]'); } catch (e) { return []; } }
@@ -78,9 +81,9 @@ const shareText = (x) => (x === null ? '—' : (x * 100).toFixed(1) + '%');
 const weekdayTh = (iso) => ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'][new Date(iso + 'T00:00:00Z').getUTCDay()];
 
 /* ---------- กราฟรายวัน: ยอดขายกับค่าแอด (หน่วยบาทเดียวกัน แกนเดียว) ---------- */
-function chartDaily(rows) {
-  const series = [{ key: 'sales', name: 'ยอดขาย', color: '--s1' }, { key: 'ad', name: 'ค่าแอด', color: '--s2' }];
-  const peak = Math.max(1, ...rows.map((r) => Math.max(r.sales, r.ad)));
+function chartDaily(rows, series) {
+  series = series || [{ key: 'sales', name: 'ยอดขาย', color: '--s1' }, { key: 'ad', name: 'ค่าแอด', color: '--s2' }];
+  const peak = Math.max(1, ...rows.map((r) => Math.max(...series.map((s) => r[s.key] || 0))));
   const { max } = niceMax(peak, 4);
   const k = (v) => v / S / 1000;
   let grid = '';
@@ -111,7 +114,7 @@ function chartDaily(rows) {
   return '<div class="chart-wrap"><div class="legend">' + series.map((s) =>
       '<span><i style="background:var(' + s.color + ')"></i>' + esc(s.name) + '</span>').join('')
     + '<span class="grow"></span><span class="unit">พันบาท · วันที่</span></div>'
-    + '<svg class="chart" viewBox="0 0 ' + CH.w + ' ' + CH.h + '" role="img" aria-label="ยอดขายและค่าแอดรายวัน">' + grid + bars + '</svg></div>';
+    + '<svg class="chart" viewBox="0 0 ' + CH.w + ' ' + CH.h + '" role="img" aria-label="' + esc(series.map((s) => s.name).join('และ')) + 'รายวัน">' + grid + bars + '</svg></div>';
 }
 
 function scOwnerDaily() {
@@ -122,33 +125,126 @@ function scOwnerDaily() {
   const from = pStart(), to = pEnd();
   const key = SYNC.mode + '|' + SYNC.book + '|' + from + '|' + to;
   if (OWNER.key !== key && !OWNER.loading) ownerAdsLoad(key, from, to);
-  const shops = ownerShops(OWNER.ads, OWNER.sales);
-  const pick = OWNER.pick.filter((s) => shops.indexOf(s) >= 0);
-  const hasSales = OWNER.sales.some((x) => x.date >= from && x.date <= to);
-  const useSH = OWNER.basis === 'sellerhub' || (OWNER.basis === '' && hasSales);
-  /* ฝั่งร้านมาจาก SellerHub · ฝั่งนายหน้ามาจาก AffiliateHub (kind affiliate) — เว็บบัญชีเป็นศูนย์กลางของทั้งสองฝั่ง */
-  const hasAff = OWNER.sales.some((x) => x.kind === 'affiliate' && x.date >= from && x.date <= to);
-  const basisChips = hasSales || OWNER.basis === 'sellerhub'
-    ? '<div class="chips">' + chip('ownbasis:sellerhub', hasAff ? 'ยอดขายจาก SellerHub · AffiliateHub' : 'ยอดขายจาก SellerHub', useSH)
-      + chip('ownbasis:books', 'ยอดขายตามบัญชี', !useSH) + '</div>' : '';
-  const shopChips = shops.length > 1 ? '<div class="chips">' + chip('ownshop:', 'ทุกร้าน', !pick.length)
-    + shops.map((s) => chip('ownshop:' + encodeURIComponent(s), s, pick.indexOf(s) >= 0)).join('') + '</div>' : '';
-  const actions = btn('owner:ad', '+ กรอกค่าแอด', 'primary') + btn('owner:reload', useSH ? 'ดึงข้อมูลล่าสุด' : 'ดึงค่าแอดล่าสุด')
+  /* สองฝั่งแยกกัน: ร้านค้า (SellerHub + ค่าแอดที่กรอกเอง) · นายหน้า (AffiliateHub) — เว็บบัญชีเป็นศูนย์กลาง */
+  const sd = ownerSides(OWNER.ads, OWNER.sales, SYNC.affiliateLabel);
+  const inP = (x) => x.date >= from && x.date <= to;
+  const hasShop = sd.shopSales.some(inP);
+  const hasAff = sd.affSales.some(inP) || sd.affAds.some(inP);
+  /* เปิดแบบเก็บในเบราว์เซอร์ไม่มีระบบอื่นส่งข้อมูลมา — มีแต่ฝั่งตามบัญชี ไม่ต้องมีแท็บและสรุปสองฝั่ง */
+  const server = SYNC.mode === 'server';
+  const tab = !server ? 'books' : OWNER.tab || (hasShop ? 'shop' : hasAff ? 'aff' : 'books');
+  const actions = btn('owner:ad', '+ กรอกค่าแอด', 'primary') + btn('owner:reload', 'ดึงข้อมูลล่าสุด')
     + (SYNC.mode === 'server' && SYNC.passcode ? btn('owner:logout', 'ออกจากระบบ') : '');
-  const summary = useSH ? ownerSellerHubCard(from, to, pick, basisChips + shopChips, actions) : ownerBooksCard(from, to, pick, basisChips + shopChips, actions);
-  const mine = OWNER.ads.filter((a) => !pick.length || pick.indexOf(a.shop) >= 0).slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.shop < b.shop ? -1 : 1));
-  const list = card({
-    title: 'รายการค่าแอด', sub: thPeriod(STATE.period) + ' · ' + mine.length + ' รายการ',
+
+  let body = '';
+  if (tab === 'shop') {
+    const shops = ownerShops(sd.shopAds, sd.shopSales);
+    const pick = OWNER.pick.filter((x) => shops.indexOf(x) >= 0);
+    const chips = shops.length > 1 ? '<div class="chips">' + chip('ownshop:', 'ทุกร้าน', !pick.length)
+      + shops.map((x) => chip('ownshop:' + encodeURIComponent(x), x, pick.indexOf(x) >= 0)).join('') + '</div>' : '';
+    body = (hasShop ? ownerSellerHubCard(from, to, pick, chips, actions, sd.shopSales, sd.shopAds)
+      + ownerFeeCard(from, to, pick, sd.shopSales) + ownerProductCard(from, to, pick)
+      : card({ title: 'ร้านค้า (SellerHub)', sub: thPeriod(STATE.period), actions,
+        body: ownerLoadNote() + '<div class="empty">ยังไม่มียอดขายจาก SellerHub ในงวดนี้ — เลือกงวดที่มีข้อมูล (SellerHub ส่งย้อนหลังได้ราว 3 เดือน)</div>' }))
+      + ownerAdList(sd.shopAds, pick, 'ค่าแอดร้านค้า');
+  } else if (tab === 'aff') {
+    body = ownerAffiliateCard(from, to, sd.affSales, sd.affAds, actions) + ownerAdList(sd.affAds, [], 'ค่าแอดนายหน้า');
+  } else {
+    const shops = ownerShops(OWNER.ads, []);
+    const pick = OWNER.pick.filter((x) => shops.indexOf(x) >= 0);
+    const chips = shops.length > 1 ? '<div class="chips">' + chip('ownshop:', 'ทุกร้าน', !pick.length)
+      + shops.map((x) => chip('ownshop:' + encodeURIComponent(x), x, pick.indexOf(x) >= 0)).join('') + '</div>' : '';
+    body = ownerBooksCard(from, to, pick, chips, actions) + ownerAdList(OWNER.ads, pick, 'รายการค่าแอด');
+  }
+  const links = tab === 'aff' ? ownerAffiliateHubCard() + ownerIngestCard() : ownerIngestCard() + ownerAffiliateHubCard();
+  return ownerFeedNotice() + (server ? ownerSummaryCard(from, to, sd, tab) : '') + body + links;
+}
+
+/** สรุปบนสุด: กำไรของร้านค้า ของนายหน้า และรวมสองฝั่ง — กดเพื่อดูรายละเอียดแต่ละฝั่ง */
+function ownerSummaryCard(from, to, sd, tab) {
+  const sh = shopSalesCompare(from, to, sd.shopSales, sd.shopAds).totals;
+  const af = affiliateCompare(from, to, sd.affSales, sd.affAds).totals;
+  const tone = (x) => (x < 0 ? 'bad' : x > 0 ? 'good' : '');
+  const tabs = '<div class="chips">' + chip('owntab:shop', 'ร้านค้า (SellerHub)', tab === 'shop') + chip('owntab:aff', 'นายหน้า (AffiliateHub)', tab === 'aff')
+    + chip('owntab:books', 'ตามบัญชี', tab === 'books') + '</div>';
+  return card({
+    title: 'ภาพรวม ' + thPeriod(STATE.period), sub: 'กำไรหลังค่าแอดของแต่ละฝั่ง · กดที่ช่องเพื่อดูรายละเอียด',
+    filters: tabs, noExport: true,
+    body: kpi([
+      { label: 'ร้านค้า · กำไรหลังค่าแอด', value: fmt(sh.net), tone: tone(sh.net), act: 'owntab:shop',
+        sub: 'ยอดขาย ' + fmt(sh.gmv) + ' · ค่าแอดร้าน ' + fmt(sh.ad) },
+      { label: 'นายหน้า · กำไรหลังค่าแอด', value: fmt(af.net), tone: tone(af.net), act: 'owntab:aff',
+        sub: 'ค่าคอม ' + fmt(af.commission) + ' · ค่าแอดนายหน้า ' + fmt(af.ad) },
+      { label: 'รวมสองฝั่ง', value: fmt(sh.net + af.net), tone: tone(sh.net + af.net),
+        sub: 'ค่าแอดรวม ' + fmt(sh.ad + af.ad) },
+    ]),
+  });
+}
+
+/** ฝั่งนายหน้า (AffiliateHub): ค่าคอมเทียบค่าแอดของช่องนายหน้า รายวัน */
+function ownerAffiliateCard(from, to, sales, ads, actions) {
+  const r = affiliateCompare(from, to, sales, ads);
+  const rows = r.rows.filter((x) => x.date <= TODAY || x.commission || x.ad);
+  const t = r.totals;
+  const has = rows.some((x) => x.commission || x.ad || x.gmv);
+  const st = OWNER.ah;
+  return card({
+    title: 'นายหน้า (AffiliateHub)', sub: thPeriod(STATE.period) + ' · ค่าคอมเทียบค่าแอดของช่องนายหน้า'
+      + (st && st.at ? ' · ดึงล่าสุด ' + ownerStamp(st.at) : ''),
+    actions: actions + (SYNC.affiliatehub ? btn('ah:run', 'ดึงจาก AffiliateHub ตอนนี้') : ''),
+    body: ownerLoadNote() + (has ? kpi([
+      { label: 'ค่าคอม', value: fmt(t.commission), sub: 'เฉลี่ย ' + shareText(t.rate) + ' ของยอดขาย' },
+      { label: 'ค่าแอดนายหน้า', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของค่าคอม' },
+      { label: 'กำไรหลังค่าแอด', value: fmt(t.net), tone: t.net < 0 ? 'bad' : t.net > 0 ? 'good' : '',
+        sub: t.lossDays ? 'ขาดทุนหลังค่าแอด ' + t.lossDays + ' วัน' : 'ค่าคอม − ค่าแอด' },
+      { label: 'ยอดขายของช่อง', value: fmt(t.gmv), sub: 'สินค้าของร้านอื่นที่ช่องขายได้' },
+      { label: 'ROAS', value: roasText(t.roas), sub: 'ยอดขาย ÷ ค่าแอด' },
+    ]) + chartDaily(rows, [{ key: 'commission', name: 'ค่าคอม', color: '--s1' }, { key: 'ad', name: 'ค่าแอด', color: '--s2' }]) + tbl({
+      cols: [{t:'วันที่'}, {t:'ยอดขายของช่อง',a:'r'}, {t:'ค่าคอม',a:'r'}, {t:'ค่าแอด',a:'r'}, {t:'กำไรหลังค่าแอด',a:'r'},
+        {t:'ROAS',a:'r'}, {t:'ค่าแอด/ค่าคอม',a:'r'}],
+      rows: rows.slice().reverse().map((x) => [weekdayTh(x.date) + ' ' + thDateNum(x.date), {n:x.gmv}, {n:x.commission}, {n:x.ad}, {n:x.net},
+        {c: roasText(x.roas)}, {c: shareText(x.adShare)}]),
+      foot: ['รวม', {n:t.gmv}, {n:t.commission}, {n:t.ad}, {n:t.net}, {c: roasText(t.roas)}, {c: shareText(t.adShare)}],
+      empty: 'ยังไม่มีวันในงวดนี้',
+    }) : '<div class="empty">ยังไม่มีข้อมูลจาก AffiliateHub ในงวดนี้'
+      + (SYNC.affiliatehub ? ' — AffiliateHub เก็บค่าแอดย้อนหลังได้ราว 45 วัน' : ' — ยังไม่ได้ตั้งกุญแจ AffiliateHub (ดูการ์ดด้านล่าง)') + '</div>'),
+    foot: 'มาจาก AffiliateHub: ช่องที่ตั้งเป็นนายหน้าเท่านั้น (ช่องของร้านอยู่ฝั่งร้านค้า · ช่องของลูกค้าไม่นับ) · '
+      + 'กำไรหลังค่าแอด = ค่าคอม − ค่าแอด · ค่าคอมเป็นยอดประมาณของ TikTok จนกว่าจะปิดยอด · วันล่าสุดอยู่บนสุด',
+  });
+}
+
+/** รายการค่าแอดของฝั่งที่ดูอยู่ — แก้/ลบได้ ที่มาบอกว่ากรอกเองหรือระบบไหนส่งมา */
+function ownerAdList(ads, pick, title) {
+  const from = pStart(), to = pEnd();
+  const mine = ads.filter((a) => a.date >= from && a.date <= to && (!pick.length || pick.indexOf(a.shop) >= 0))
+    .slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.shop < b.shop ? -1 : 1));
+  return card({
+    title, sub: thPeriod(STATE.period) + ' · ' + mine.length + ' รายการ',
     body: tbl({
       cols: [{t:'วันที่'}, {t:'ร้าน / บัญชีโฆษณา'}, {t:'ค่าแอด',a:'r'}, {t:'ที่มา'}, {t:''}],
       rows: mine.map((a) => [thDateNum(a.date), a.shop, {n: M(String(a.amount))}, {dim: AD_SOURCE[a.source] || a.source || '—'},
         {html: btn('owner:edit:' + encodeURIComponent(a.date + '|' + a.shop), 'แก้') + ' '
           + btn('owner:del:' + encodeURIComponent(a.date + '|' + a.shop), 'ลบ', 'danger')}]),
-      empty: OWNER.loading ? 'กำลังโหลด…' : 'ยังไม่มีค่าแอดในงวดนี้ — กด "+ กรอกค่าแอด" หรือให้ SellerHub ส่งเข้ามา',
+      empty: OWNER.loading ? 'กำลังโหลด…' : 'ยังไม่มีค่าแอดในงวดนี้',
     }),
   });
-  const detail = useSH ? ownerFeeCard(from, to, pick) + ownerProductCard(from, to, pick) : '';
-  return summary + detail + list + ownerAffiliateHubCard() + ownerIngestCard();
+}
+
+/** ข้อมูลจาก SellerHub และ AffiliateHub ส่งเข้าบริษัทอื่นอยู่ — ให้บริษัทที่เปิดอยู่รับแทนได้ในปุ่มเดียว */
+function ownerFeedNotice() {
+  if (SYNC.mode !== 'server' || SYNC.role !== 'owner') return '';
+  if (OWNER.feed === undefined) {
+    OWNER.feed = null;
+    ahApi('GET', '/api/feed-book').then(function (b) { OWNER.feed = b; render(); }).catch(function () { OWNER.feed = false; });
+  }
+  const f = OWNER.feed;
+  if (!f || f.book === SYNC.book) return '';
+  return card({
+    title: 'ข้อมูลจาก SellerHub และ AffiliateHub ส่งเข้าบริษัทอื่นอยู่',
+    sub: 'ตอนนี้ส่งเข้า "' + f.name + '" — ไม่ใช่บริษัทที่เปิดอยู่',
+    actions: btn('feed:here', 'ให้บริษัทนี้รับข้อมูลแทน', 'primary'), noExport: true,
+    body: '<div class="note">กดแล้ว ยอดขาย ค่าแอด และค่าคอมที่รับมาแล้วจะย้ายมาบริษัทนี้ และที่ส่งมาหลังจากนี้จะเข้าบริษัทนี้ (ค่าแอดที่กรอกเองไม่ย้าย)</div>',
+  });
 }
 
 /* ---------- ฝั่งนายหน้าจาก AffiliateHub (เว็บบัญชีดึงเอง ไม่ผ่าน SellerHub) ---------- */
@@ -189,8 +285,8 @@ function ownerAffiliateHubCard() {
 }
 
 /** ค่าธรรมเนียม TikTok แยกหมวด ส่วนลดผู้ขาย ยกเลิก และคืนเงิน ของงวด (ร้านที่เลือก) */
-function ownerFeeCard(from, to, pick) {
-  const f = shopFeeSummary(from, to, OWNER.sales, pick);
+function ownerFeeCard(from, to, pick, sales) {
+  const f = shopFeeSummary(from, to, sales, pick);
   const share = (x) => (f.gmv ? shareText(x / f.gmv) : '—');
   return card({
     title: 'ค่าธรรมเนียม ยกเลิก และคืนเงิน', sub: thPeriod(STATE.period) + ' · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน'),
@@ -240,20 +336,20 @@ function ownerLoadNote() {
 }
 
 /** ยอดขายจาก SellerHub เทียบค่าแอด รายวัน — ร้านที่เลือกใช้กับทั้งยอดขายและค่าแอด */
-function ownerSellerHubCard(from, to, pick, filters, actions) {
-  const r = shopSalesCompare(from, to, OWNER.sales, OWNER.ads, pick);
+function ownerSellerHubCard(from, to, pick, filters, actions, sales, ads) {
+  const r = shopSalesCompare(from, to, sales, ads, pick);
   const rows = r.rows.filter((x) => x.date <= TODAY || x.gmv || x.ad);
   const t = r.totals;
   const sold = rows.filter((x) => x.gmv).length;
-  const fresh = OWNER.sales.filter((x) => !pick.length || pick.indexOf(x.shop) >= 0).map((x) => String(x.updatedAt || '')).sort().pop();
+  const fresh = sales.filter((x) => !pick.length || pick.indexOf(x.shop) >= 0).map((x) => String(x.updatedAt || '')).sort().pop();
   const pending = t.pending ? '<div class="note">มี ' + t.pending.toLocaleString('th-TH') + ' ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียมมา'
     + ' — อยู่ในยอดขายแล้ว แต่ยังไม่อยู่ในเงินที่ได้รับและต้นทุนสินค้า</div>' : '';
   /* ทุกร้าน: ค่าแอดของรายการที่ไม่มียอดขายในหน้านี้ (เช่น TikTok นายหน้า — รายได้เป็นค่าคอม ไม่ได้มาจาก SellerHub)
      รวมอยู่ในค่าแอดและกำไร แต่ไม่มียอดขายคู่กัน บอกไว้ให้รู้ว่า ROAS ทุกร้านต่ำลงเพราะอะไร */
-  const sellers = new Set(OWNER.sales.filter((x) => x.date >= from && x.date <= to).map((x) => x.shop));
+  const sellers = new Set(sales.filter((x) => x.date >= from && x.date <= to).map((x) => x.shop));
   const other = {};
   if (!pick.length) {
-    OWNER.ads.forEach(function (a) {
+    ads.forEach(function (a) {
       if (a.date < from || a.date > to || sellers.has(a.shop)) return;
       other[a.shop] = (other[a.shop] || 0) + M(String(a.amount));
     });
@@ -262,20 +358,15 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
   const otherNote = otherShops.length ? '<div class="note">ค่าแอดรวม ' + otherShops.map((k) => esc(k) + ' ' + fmt(other[k])).join(' · ')
     + ' ซึ่งไม่มียอดขายในหน้านี้ — เลือกร้านด้านบนเพื่อดูเฉพาะร้าน</div>' : '';
   return card({
-    title: 'ยอดขาย กำไร เทียบค่าแอด รายวัน',
-    sub: thPeriod(STATE.period) + ' · ยอดขายจาก SellerHub' + (t.affGmv || t.affReceived ? ' · นายหน้าจาก AffiliateHub' : '')
-      + ' · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน')
+    title: 'ร้านค้า (SellerHub)',
+    sub: thPeriod(STATE.period) + ' · ยอดขายจาก SellerHub · ' + (pick.length ? 'เฉพาะ ' + pick.join(', ') : 'ทุกร้าน')
       + (fresh ? ' · อัปเดต ' + ownerStamp(fresh) : ''),
     actions, filters,
     body: ownerLoadNote() + pending + otherNote + kpi([
-      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.affGmv
-        ? 'รวมช่องนายหน้า (AffiliateHub) ' + fmt(t.affGmv) + ' · ' + t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ของร้าน'
-        : t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
-      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: t.affReceived
-        ? 'รวมค่าคอมนายหน้า (AffiliateHub) ' + fmt(t.affReceived)
-        : 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
+      { label: 'ยอดขาย (TikTok)', value: fmt(t.gmv), sub: t.orders.toLocaleString('th-TH') + ' ออร์เดอร์ · ' + sold + ' วันที่มียอดขาย' },
+      { label: 'เงินที่ได้รับ', value: fmt(t.received), sub: 'หลังค่าธรรมเนียม · ' + shareText(t.take) + ' ของยอดขาย' },
       { label: 'ต้นทุนสินค้า', value: fmt(t.cogs), sub: 'ตามที่ตั้งไว้ใน SellerHub' },
-      { label: 'ค่าแอด', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของยอดขาย' },
+      { label: 'ค่าแอดร้าน', value: fmt(t.ad), sub: shareText(t.adShare) + ' ของยอดขาย' },
       { label: 'กำไรหลังค่าแอด', value: fmt(t.net), tone: t.net < 0 ? 'bad' : t.net > 0 ? 'good' : '',
         sub: t.lossDays ? 'ขาดทุนหลังค่าแอด ' + t.lossDays + ' วัน' : 'ไม่มีวันที่ขาดทุนหลังค่าแอด' },
       { label: 'ROAS', value: roasText(t.roas), sub: 'ยอดขาย ÷ ค่าแอด' },
@@ -288,12 +379,9 @@ function ownerSellerHubCard(from, to, pick, filters, actions) {
         {c: roasText(t.roas)}, {c: shareText(t.adShare)}],
       empty: 'ยังไม่มีวันในงวดนี้',
     }),
-    foot: 'ฝั่งร้าน (ยอดขาย เงินที่ได้รับ ต้นทุนสินค้า ค่าแอดร้าน) มาจาก SellerHub · ฝั่งนายหน้า (ค่าแอดและค่าคอมของช่องนายหน้า) มาจาก AffiliateHub · '
-      + 'ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี · '
+    foot: 'มาจาก SellerHub (ตัวเลขของ TikTok ไม่ได้มาจากบัญชี และไม่ส่งให้ทีมบัญชี) · ค่าแอดร้าน = Product GMV Max และไลฟ์ช่องของร้าน (ผ่าน SellerHub) รวมที่กรอกเอง · '
       + 'ยอดขาย = ยอดตาม TikTok รวมออร์เดอร์ที่ยกเลิกหลังจ่ายเงิน · เงินที่ได้รับ = หลังหักค่าธรรมเนียมแพลตฟอร์ม ออร์เดอร์ที่ยังไม่ปิดยอดเป็นยอดประมาณ · '
-      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอด · '
-      + 'นายหน้า: ยอดขาย = ยอดที่ช่องนายหน้าขายสินค้าของร้านอื่นได้ เงินที่ได้รับ = ค่าคอม (ประมาณการของ TikTok จนกว่าจะปิดยอด) ไม่มีต้นทุนสินค้า · '
-      + 'วันล่าสุดอยู่บนสุด',
+      + 'กำไรหลังค่าแอด = เงินที่ได้รับ − ต้นทุนสินค้า − ค่าแอดร้าน · วันล่าสุดอยู่บนสุด',
   });
 }
 
@@ -305,7 +393,7 @@ function ownerBooksCard(from, to, pick, filters, actions) {
   const t = r.totals;
   const sold = rows.filter((x) => x.sales).length;
   return card({
-    title: 'ยอดขาย กำไร เทียบค่าแอด รายวัน', sub: thPeriod(STATE.period) + ' · ยอดขายตามบัญชี' + (pick.length ? ' · ค่าแอดเฉพาะ ' + pick.join(', ') : ' · ค่าแอดทุกร้าน'),
+    title: 'ตามบัญชี', sub: thPeriod(STATE.period) + ' · ยอดขายตามบัญชี' + (pick.length ? ' · ค่าแอดเฉพาะ ' + pick.join(', ') : ' · ค่าแอดทุกร้าน'),
     actions, filters,
     body: ownerLoadNote() + kpi([
       { label: 'ยอดขาย (ก่อนภาษี)', value: fmt(t.sales), sub: sold + ' วันที่มียอดขาย' },
@@ -539,9 +627,28 @@ EXTRA_DISPATCH.push(function (head, rest, arg) {
       .catch(function (e) { OWNER.ah = { ok: false, error: e.message, at: new Date().toISOString() }; render(); toast(e.message, 'err'); });
     return true;
   }
-  if (head === 'ownbasis') {
-    OWNER.basis = arg === 'books' ? 'books' : 'sellerhub';
+  if (head === 'owntab') {
+    OWNER.tab = arg === 'aff' || arg === 'books' ? arg : 'shop';
+    OWNER.pick = [];
     render();
+    return true;
+  }
+  if (head === 'feed') {
+    if (SYNC.role !== 'owner') return true;
+    const name = (OWNER.feed && OWNER.feed.name) || '';
+    if (!confirm('ให้ "' + DB.company.name + '" รับข้อมูลจาก SellerHub และ AffiliateHub แทน "' + name + '"?\n\n'
+      + 'ยอดขาย ค่าแอด และค่าคอมที่รับมาแล้วจะย้ายมาบริษัทนี้ (ค่าแอดที่กรอกเองไม่ย้าย)')) return true;
+    fetch('/api/feed-book', { method: 'PUT', headers: syncHeaders(), body: JSON.stringify({ book: SYNC.book, move: true }) })
+      .then(function (r) { return r.json().catch(() => null).then(function (b) {
+        if (!r.ok) throw new Error((b && b.error && b.error.message) || ('HTTP ' + r.status));
+        return b;
+      }); })
+      .then(function (b) {
+        OWNER.feed = { book: b.book, name: b.name }; OWNER.key = ''; OWNER.ah = undefined;
+        toast('บริษัทนี้รับข้อมูลแล้ว', 'ok', 'ย้ายมาแล้ว ยอดขาย ' + b.moved.sales + ' วัน · ค่าแอด ' + b.moved.ads + ' รายการ · รายสินค้า ' + b.moved.products + ' แถว');
+        render();
+      })
+      .catch(function (e) { toast('ตั้งบริษัทที่รับข้อมูลไม่สำเร็จ', 'err', e.message); });
     return true;
   }
   if (head === 'ownshop') {

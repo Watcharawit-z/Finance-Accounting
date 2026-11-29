@@ -16,6 +16,11 @@ const OWNER_PASSCODE = process.env.APP_OWNER_PASSCODE && process.env.APP_OWNER_P
   ? String(process.env.APP_OWNER_PASSCODE) : '';
 /* กุญแจสำหรับระบบอื่นส่งค่าแอดเข้ามา (เช่น SellerHub) — แยกจากรหัสเจ้าของ ไม่ต้องฝากรหัสเจ้าของไว้ในระบบอื่น */
 const INGEST_KEY = String(process.env.APP_INGEST_KEY || '');
+/* บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub เมื่อระบบนั้นไม่ได้ระบุ book มา — เจ้าของเลือกจากในแอป
+   (ไม่ตั้ง = สมุดหลัก) อ่านจากฐานข้อมูลตอนเริ่ม เก็บไว้ในหน่วยความจำ */
+let FEED = null;
+const feedBook = () => FEED || store.DEFAULT_BOOK;
+affiliatehub.setBookSource(async () => feedBook());
 /* รหัสทีมบัญชีที่เจ้าของตั้งจากหน้าตั้งค่า (ใช้เมื่อไม่ได้ตั้ง APP_PASSCODE) — เก็บแฮชไว้ในฐานข้อมูล อ่านมาไว้ในหน่วยความจำตอนเริ่ม */
 let TEAM = null;          // { hash, salt } | null
 const scrypt = (pass, salt) => crypto.scryptSync(String(pass), Buffer.from(salt, 'hex'), 32).toString('hex');
@@ -142,7 +147,7 @@ async function api(req, res, url, query) {
     let body;
     try { body = await readBody(req, 2 * 1024 * 1024); }
     catch (e) { return json(res, 400, { error: { code: e.code || 'BAD_BODY', message: e.message } }); }
-    const target = (body && body.book) || query.get('book') || store.DEFAULT_BOOK;
+    const target = (body && body.book) || query.get('book') || feedBook();
     if (!store.validBook(target)) return json(res, 400, { error: { code: 'BAD_BOOK', message: 'รหัสสมุดไม่ถูกต้อง' } });
     try {
       const r = await INGEST[url](target, body);
@@ -186,6 +191,7 @@ async function api(req, res, url, query) {
 
   if (url === '/api/me' && req.method === 'GET') {
     return json(res, 200, { role, ownerLogin: Boolean(OWNER_PASSCODE), ingest: Boolean(INGEST_KEY), affiliatehub: affiliatehub.enabled(),
+      affiliateLabel: affiliatehub.LABEL,
       teamPassSet: teamPassSet(), teamPassFrom: PASSCODE ? 'env' : TEAM ? 'app' : null });
   }
   /* เจ้าของตั้ง/เปลี่ยนรหัสทีมบัญชีจากหน้าตั้งค่า — ทุกเครื่องที่ใช้รหัสเดิมต้องเข้าใหม่ */
@@ -255,6 +261,26 @@ async function api(req, res, url, query) {
     if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
     const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
     return json(res, 200, { book, items: await store.salesList(book, day('from'), day('to')) });
+  }
+
+  /* บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub — ดู / ให้บริษัทนี้รับแทน (ย้ายข้อมูลที่รับมาแล้วมาด้วย) เฉพาะเจ้าของ */
+  if (url === '/api/feed-book') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'เฉพาะเจ้าของตั้งได้' } });
+    const nameOf = async (b) => { const x = (await store.listBooks()).find((y) => y.book === b); return x ? x.name : b; };
+    if (req.method === 'GET') return json(res, 200, { book: feedBook(), name: await nameOf(feedBook()) });
+    if (req.method === 'PUT') {
+      let body;
+      try { body = await readBody(req, 4096); } catch (e) { return json(res, 400, { error: { code: 'BAD_BODY', message: e.message } }); }
+      const to = String((body && body.book) || '');
+      if (!store.validBook(to)) return json(res, 400, { error: { code: 'BAD_BOOK', message: 'รหัสสมุดไม่ถูกต้อง' } });
+      const from = feedBook();
+      const moved = body && body.move === false ? { ads: 0, sales: 0, products: 0 } : await store.moveFed(from, to);
+      await store.settingSet('feed_book', to);
+      FEED = to;
+      if (affiliatehub.enabled()) affiliatehub.tick(true);    // เติมฝั่งนายหน้าลงบริษัทใหม่ทันที ไม่ต้องรอรอบ
+      return json(res, 200, { ok: true, book: to, name: await nameOf(to), from, moved });
+    }
+    return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
   }
 
   /* ฝั่งนายหน้าจาก AffiliateHub — สถานะการดึงล่าสุด และสั่งดึงย้อนหลังเต็มช่วงตอนนี้ (เฉพาะเจ้าของ) */
@@ -387,6 +413,8 @@ store.init()
     if (on) {
       try { const t = await store.authGet('team'); TEAM = t ? { hash: t.hash, salt: t.salt } : null; }
       catch (e) { console.error('อ่านรหัสทีมบัญชีไม่ได้: ' + e.message); }
+      try { FEED = await store.settingGet('feed_book'); }
+      catch (e) { console.error('อ่านบริษัทที่รับข้อมูลไม่ได้: ' + e.message); }
     }
     return on;
   })
