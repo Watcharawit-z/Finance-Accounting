@@ -129,6 +129,13 @@ async function init() {
       "kind text NOT NULL DEFAULT 'shop'"]) {
       await c.query('ALTER TABLE financii_shop_sales ADD COLUMN IF NOT EXISTS ' + col);
     }
+    /* ค่าตั้งของเซิร์ฟเวอร์ที่เจ้าของตั้งจากในแอป — เช่น feed_book: บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub */
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS financii_settings (
+        key         text PRIMARY KEY,
+        value       text NOT NULL,
+        updated_at  timestamptz NOT NULL DEFAULT now()
+      )`);
     /* ยอดขายรายสินค้ารายวันจาก SellerHub (ข้อมูลของเจ้าของ) — หนึ่งแถว = ร้าน วัน SKU
        cogs null = ยังไม่ได้ใส่ต้นทุนสินค้านี้ใน SellerHub (ไม่ใช่ต้นทุนศูนย์) */
     await c.query(`
@@ -582,6 +589,47 @@ async function productsList(book, from, to) {
   });
 }
 
+/* ---------- ค่าตั้งของเซิร์ฟเวอร์ ---------- */
+async function settingGet(key) {
+  return withClient(async function (c) {
+    const r = await c.query('SELECT value FROM financii_settings WHERE key = $1', [key]);
+    return r.rows.length ? r.rows[0].value : null;
+  });
+}
+async function settingSet(key, value) {
+  return withClient((c) => c.query(`
+    INSERT INTO financii_settings (key, value, updated_at) VALUES ($1, $2, now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, String(value)]));
+}
+
+/** ย้ายข้อมูลที่ระบบอื่นส่งมา (SellerHub · AffiliateHub · ระบบอื่น) จากบริษัทหนึ่งไปอีกบริษัท ในรายการเดียว
+    ไม่แตะค่าแอดที่เจ้าของกรอกเอง · วันเดียวกันที่ปลายทางมีอยู่แล้ว ปลายทางชนะ (เป็นของที่เพิ่งส่งมา) */
+const FED = ['sellerhub', 'affiliatehub', 'ingest'];
+async function moveFed(fromBook, toBook) {
+  if (!validBook(fromBook) || !validBook(toBook)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
+  if (fromBook === toBook) return { ads: 0, sales: 0, products: 0 };
+  const tables = [['financii_ad_spend', 'shop, day', 'ads'], ['financii_shop_sales', 'shop, day', 'sales'],
+    ['financii_shop_products', 'shop, day, sku', 'products']];
+  return withClient(async function (c) {
+    await c.query('BEGIN');
+    try {
+      const out = {};
+      for (const [t, keys, name] of tables) {
+        const same = keys.split(', ').map((k) => 'x.' + k + ' = ' + t + '.' + k).join(' AND ');
+        const r = await c.query(`UPDATE ${t} SET book = $2 WHERE book = $1 AND source = ANY($3)
+          AND NOT EXISTS (SELECT 1 FROM ${t} x WHERE x.book = $2 AND ${same})`, [fromBook, toBook, FED]);
+        await c.query(`DELETE FROM ${t} WHERE book = $1 AND source = ANY($2)`, [fromBook, FED]);
+        out[name] = r.rowCount;
+      }
+      await c.query('COMMIT');
+      return out;
+    } catch (e) {
+      try { await c.query('ROLLBACK'); } catch (_) { /* ปิดไปแล้ว */ }
+      throw e;
+    }
+  });
+}
+
 async function healthy() {
   if (!enabled()) return false;
   try { await withClient((c) => c.query('SELECT 1')); return true; }
@@ -590,4 +638,4 @@ async function healthy() {
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
   adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems,
-  productsReplace, productsList, cleanProductBatch, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  productsReplace, productsList, cleanProductBatch, settingGet, settingSet, moveFed, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

@@ -174,3 +174,51 @@ function shopProductSummary(from, to, products, shops) {
     noCost: rows.length - priced.length, shops: new Set(rows.map((r) => r.shop)).size };
   return { rows, totals: t };
 }
+
+/* ===================================================================
+   ฝั่งนายหน้า (AffiliateHub) — ค่าคอมเทียบค่าแอดของช่องนายหน้า รายวัน
+   sales = แถว kind affiliate { date, gmv (ยอดที่ช่องขายได้), received (ค่าคอม) } · ads = ค่าแอดของรายการนายหน้า
+   กำไรหลังค่าแอด = ค่าคอม − ค่าแอด (สูตรเดียวกับ "กำไรรายช่อง" ของ AffiliateHub) · ROAS = ยอดขาย ÷ ค่าแอด
+   =================================================================== */
+function affiliateCompare(from, to, sales, ads) {
+  const out = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) out[d] = { date: d, gmv: 0, commission: 0, ad: 0 };
+  (sales || []).forEach(function (x) {
+    if (!out[x.date]) return;
+    out[x.date].gmv += M(String(x.gmv || 0));
+    out[x.date].commission += M(String(x.received || 0));
+  });
+  (ads || []).forEach(function (a) {
+    if (!out[a.date]) return;
+    out[a.date].ad += M(String(a.amount || 0));
+  });
+  const ratio = (a, b) => (b ? a / b : null);
+  const rows = Object.keys(out).sort().map(function (d) {
+    const r = out[d];
+    r.net = r.commission - r.ad;
+    r.roas = ratio(r.gmv, r.ad);
+    r.adShare = ratio(r.ad, r.commission);       // ค่าแอดกินค่าคอมไปกี่ %
+    return r;
+  });
+  const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
+  const t = { gmv: sum('gmv'), commission: sum('commission'), ad: sum('ad'), net: sum('net') };
+  t.roas = ratio(t.gmv, t.ad);
+  t.adShare = ratio(t.ad, t.commission);
+  t.rate = ratio(t.commission, t.gmv);           // ค่าคอมเฉลี่ยกี่ % ของยอดขาย
+  t.lossDays = rows.filter((r) => r.ad > 0 && r.net < 0).length;
+  return { from, to, rows, totals: t };
+}
+
+/** แยกข้อมูลจากระบบเป็นสองฝั่ง: ร้านค้า (SellerHub · กรอกเอง) กับ นายหน้า (AffiliateHub)
+    รายการนายหน้า = ชื่อที่ AffiliateHub ใช้ (affLabel) และร้านใดที่มียอดขายแบบ kind affiliate */
+function ownerSides(ads, sales, affLabel) {
+  const aff = new Set([affLabel || 'TikTok นายหน้า']);
+  (sales || []).forEach((x) => { if (x.kind === 'affiliate') aff.add(x.shop); });
+  return {
+    affLabels: aff,
+    shopSales: (sales || []).filter((x) => x.kind !== 'affiliate' && !aff.has(x.shop)),
+    affSales: (sales || []).filter((x) => x.kind === 'affiliate' || aff.has(x.shop)),
+    shopAds: (ads || []).filter((a) => !aff.has(a.shop)),
+    affAds: (ads || []).filter((a) => aff.has(a.shop)),
+  };
+}

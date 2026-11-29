@@ -172,4 +172,22 @@ ok('เลือกร้าน A: ไม่มีส่วนของนาย
 ok('★ ค่าธรรมเนียมคิด % จากยอดขายของร้านเท่านั้น ไม่เอายอดขายของช่องนายหน้ามาเป็นฐาน',
   C.shopFeeSummary('2026-11-01', '2026-11-30', MIX).gmv === M('10000'));
 
+console.log('\n=== 7. แดชบอร์ดแยกร้านค้ากับนายหน้า ===');
+const sides = C.ownerSides(MIXADS.concat([{ date:'2026-11-02', shop:'Facebook', amount:'100' }]), MIX, 'TikTok นายหน้า');
+ok('★ แยกสองฝั่ง: ร้านค้า = ยอดขายร้าน + ค่าแอดร้านทุกช่องทาง · นายหน้า = ค่าคอม + ค่าแอดนายหน้า',
+  sides.shopSales.length === 1 && sides.affSales.length === 1 && sides.shopAds.map((a) => a.shop).join() === 'TikTok ร้าน A,Facebook'
+  && sides.affAds.map((a) => a.shop).join() === 'TikTok นายหน้า');
+ok('รายการนายหน้ารู้จากชื่อของ AffiliateHub แม้ยังไม่มีค่าคอมเข้ามา',
+  C.ownerSides([{ date:'2026-11-02', shop:'TikTok นายหน้า', amount:'9' }], [], 'TikTok นายหน้า').affAds.length === 1);
+/* นายหน้า 2 พ.ย.: ขายได้ 50,000 ค่าคอม 6,000 ค่าแอด 2,500 → กำไร 3,500 · ROAS 20 · ค่าแอดกินค่าคอม 41.7% · ค่าคอมเฉลี่ย 12% */
+const af = C.affiliateCompare('2026-11-01', '2026-11-30', sides.affSales, sides.affAds);
+ok('★ นายหน้า: ค่าคอม 6,000 − ค่าแอด 2,500 = กำไร 3,500 · ROAS 20 · ค่าแอด 41.7% ของค่าคอม · ค่าคอม 12% ของยอดขาย',
+  af.totals.commission === M('6000') && af.totals.ad === M('2500') && af.totals.net === M('3500') && Math.abs(af.totals.roas - 20) < 1e-9
+  && Math.abs(af.totals.adShare - 2500 / 6000) < 1e-9 && Math.abs(af.totals.rate - 0.12) < 1e-9, fmt(af.totals.net));
+ok('วันที่มีแต่ค่าแอดนายหน้า = ขาดทุนวันนั้น', C.affiliateCompare('2026-11-01', '2026-11-30', [],
+  [{ date:'2026-11-03', shop:'TikTok นายหน้า', amount:'50' }]).totals.lossDays === 1);
+const shopSide = C.shopSalesCompare('2026-11-01', '2026-11-30', sides.shopSales, sides.shopAds);
+ok('★ ร้านค้า: ได้รับ 8,000 − ต้นทุน 3,000 − ค่าแอดร้าน (1,000 + Facebook 100) = 3,900 ไม่มีค่าแอดนายหน้าปน',
+  shopSide.totals.net === M('3900') && shopSide.totals.ad === M('1100'), fmt(shopSide.totals.net));
+
 done();

@@ -43,7 +43,7 @@ const ah = require('./affiliatehub');
     const { Client } = require('pg');
     const c = new Client({ connectionString: DB_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales, financii_shop_products');
+    await c.query('DROP TABLE IF EXISTS financii_ad_spend, financii_shop_sales, financii_shop_products, financii_settings');
     await c.end();
   }
 

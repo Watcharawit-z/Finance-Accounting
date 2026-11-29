@@ -16,7 +16,10 @@ const store = require('./store');
 const BASE = String(process.env.AFFILIATEHUB_API_BASE || '').replace(/\/+$/, '');
 const KEY = String(process.env.AFFILIATEHUB_API_KEY || '');
 const LABEL = String(process.env.AFFILIATEHUB_LABEL || 'TikTok นายหน้า').trim().slice(0, 80);
-const BOOK = String(process.env.AFFILIATEHUB_BOOK || store.DEFAULT_BOOK);
+/* บริษัทที่รับ: ตั้งตายตัวด้วย AFFILIATEHUB_BOOK หรือตามที่เจ้าของเลือกในแอป (บริษัทที่รับข้อมูลจากระบบอื่น) */
+let bookOf = async () => store.DEFAULT_BOOK;
+const setBookSource = (fn) => { bookOf = fn; };
+const BOOK_ENV = String(process.env.AFFILIATEHUB_BOOK || '');
 const MINUTES = Math.max(1, Number(process.env.AFFILIATEHUB_MINUTES || 5));
 /* ย้อนหลังเท่าที่ AffiliateHub เก็บค่าแอดรายชั่วโมงไว้ · รอบปกติอ่านสัปดาห์ล่าสุด (ค่าคอมขยับอีกหลายวันหลังขาย) */
 const WIDE_DAYS = 45;
@@ -24,7 +27,7 @@ const RECENT_DAYS = 7;
 const WIDE_EVERY_MS = 60 * 60 * 1000;
 const TIMEOUT_MS = 30000;
 
-const STATUS = { at: null, ok: null, error: '', from: '', to: '', spend: 0, commission: 0, days: 0, readAt: '', commissionError: '' };
+const STATUS = { at: null, ok: null, error: '', from: '', to: '', spend: 0, commission: 0, days: 0, readAt: '', commissionError: '', book: '' };
 let lastWide = 0;
 let running = false;
 let timer = null;
@@ -87,6 +90,8 @@ async function runOnce(days) {
   running = true;
   const w = windowDays(days);
   try {
+    const BOOK = BOOK_ENV || (await bookOf()) || store.DEFAULT_BOOK;
+    STATUS.book = BOOK;
     const spendPayload = await get('/api/v1/ads/spend', w.from, w.to);
     const spend = spendByDay(spendPayload);
     if (spend === null) throw new Error('AffiliateHub รุ่นนี้ยังไม่บอกว่าแอดเป็นของใคร (belongs_to) — อัปเดต AffiliateHub ก่อน');
@@ -134,7 +139,7 @@ function start() {
 }
 
 function status() {
-  return Object.assign({ on: enabled(), label: LABEL, book: BOOK, everyMinutes: MINUTES }, STATUS);
+  return Object.assign({ on: enabled(), label: LABEL, everyMinutes: MINUTES }, STATUS);
 }
 
-module.exports = { enabled, start, tick, runOnce, status, spendByDay, earningsByDay, windowDays, LABEL };
+module.exports = { enabled, start, tick, runOnce, status, spendByDay, earningsByDay, windowDays, setBookSource, LABEL };

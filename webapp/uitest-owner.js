@@ -92,7 +92,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const { Client } = require('pg');
     const c = new Client({ connectionString: process.env.DATABASE_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend, financii_shop_sales, financii_shop_products');
+    await c.query('DROP TABLE IF EXISTS financii_state, financii_state_history, financii_trash, financii_ad_spend, financii_shop_sales, financii_shop_products, financii_settings');
     await c.end();
     const PORT = 3931;
     const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
@@ -145,53 +145,60 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
         && /AFFILIATEHUB_API_KEY/.test(ow.list));
       ok('การ์ดเชื่อม SellerHub บอกที่อยู่ส่งข้อมูลและสมุดบัญชี', /\/api\/ingest\/ad-spend/.test(ow.list) && /\/api\/ingest\/sales/.test(ow.list)
         && /เปิดรับข้อมูลแล้ว/.test(ow.list));
-      ok('ยังไม่มียอดขายจาก SellerHub → ใช้ยอดตามบัญชี ไม่มีปุ่มสลับ', await p.evaluate(() => !document.querySelector('#main [data-act="ownbasis:books"]')
-        && /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)));
+      /* การ์ดตามชื่อ และตัวเลขสรุปของการ์ดนั้น */
+      const cardText = (title) => p.evaluate((t) => { const c = Array.from(document.querySelectorAll('#main section.card'))
+        .find((x) => x.querySelector('h2') && x.querySelector('h2').textContent.indexOf(t) === 0); return c ? c.textContent : ''; }, title);
+      const rowIn = (title, day) => p.evaluate((a) => { const c = Array.from(document.querySelectorAll('#main section.card'))
+        .find((x) => x.querySelector('h2') && x.querySelector('h2').textContent.indexOf(a[0]) === 0);
+        const tr = c && Array.from(c.querySelectorAll('table.dt tbody tr')).find((x) => x.textContent.indexOf(a[1]) >= 0);
+        return tr ? Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim()) : null; }, [title, day]);
+      ok('★ ยังไม่มีข้อมูลจากระบบอื่น → เปิดแท็บ "ตามบัญชี" ให้เอง · มีแท็บร้านค้า นายหน้า ตามบัญชี และสรุปสองฝั่งบนสุด', await p.evaluate(() =>
+        !!document.querySelector('#main [data-act="owntab:shop"]') && !!document.querySelector('#main [data-act="owntab:aff"]')
+        && document.querySelector('#main [data-act="owntab:books"]').classList.contains('on')
+        && /^ภาพรวม/.test(document.querySelector('#main section.card h2').textContent)));
       /* SellerHub ส่งยอดขายสองร้าน · ค่าแอดร้าน A 1,234.50 (ส่งไว้ข้างบน) */
       const sIng = await fetch(base + 'api/ingest/sales', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
         body: JSON.stringify({ source: 'sellerhub', items: [
           { date: '2026-07-10', shop: 'TikTok ร้าน A', gmv: 10000, orders: 40, received: 8000, cogs: 3000, pending: 2 },
           { date: '2026-07-10', shop: 'TikTok ร้าน B', gmv: 4000, orders: 10, received: 3000, cogs: 1000 }] }) });
       ok('SellerHub ส่งยอดขายเข้ามาด้วยกุญแจได้', sIng.status === 200);
+      await p.evaluate(() => { OWNER.tab = ''; });
       await p.click('#main [data-act="owner:reload"]');
       await p.waitForFunction(() => OWNER.sales.length === 2, null, { timeout: 10000 });
       await p.waitForTimeout(150);
-      const shRow = () => p.evaluate(() => { const tr = Array.from(document.querySelectorAll('#main table.dt tbody tr')).find((x) => /10\/07\/2569/.test(x.textContent));
-        return tr ? Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim()) : null; });
-      const sh1 = await shRow();
+      const sh1 = await rowIn('ร้านค้า (SellerHub)', '10/07/2569');
       /* ทุกร้าน: ยอดขาย 14,000 · 50 ออร์เดอร์ · ได้รับ 11,000 · ต้นทุน 4,000 · ค่าแอด 1,234.50 · สุทธิ 5,765.50 · ROAS 11.34 */
-      ok('★ มียอดขายจาก SellerHub → หน้านี้ใช้ยอดนั้นเลย: 10 ก.ค. ขาย 14,000 · 50 ออร์เดอร์ · ได้รับ 11,000 · ต้นทุน 4,000 · ค่าแอด 1,234.50 · กำไร 5,765.50',
+      ok('★ มียอดขายจาก SellerHub → เปิดแท็บร้านค้า: 10 ก.ค. ขาย 14,000 · 50 ออร์เดอร์ · ได้รับ 11,000 · ต้นทุน 4,000 · ค่าแอดร้าน 1,234.50 · กำไร 5,765.50',
         sh1 && sh1[1] === '14,000.00' && sh1[2] === '50' && sh1[3] === '11,000.00' && sh1[4] === '4,000.00' && sh1[5] === '1,234.50'
         && sh1[6] === '5,765.50' && sh1[7] === '11.34 เท่า', JSON.stringify(sh1));
-      const kSH = await p.evaluate(() => document.getElementById('main').textContent);
+      const kSH = await cardText('ร้านค้า (SellerHub)');
       ok('บอกว่ายอดมาจาก SellerHub และมีออร์เดอร์ที่รอค่าธรรมเนียม 2 ออร์เดอร์', /ยอดขายจาก SellerHub/.test(kSH) && /2 ออร์เดอร์ที่ TikTok ยังไม่ส่งค่าธรรมเนียม/.test(kSH));
-      ok('ร้านที่มียอดขายครบ ไม่มีข้อความค่าแอดที่ไม่มียอดขายคู่', !/ซึ่งไม่มียอดขายในหน้านี้/.test(kSH));
-      /* ค่าแอดนายหน้าเข้ามาด้วย (ไม่มียอดขายใน SellerHub) */
-      await fetch(base + 'api/ingest/ad-spend', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
+      /* ฝั่งนายหน้า (AffiliateHub): ค่าแอด 765.50 และค่าคอม 2,400 ของวันเดียวกัน */
+      const AH = { authorization: 'Bearer k-123', 'content-type': 'application/json' };
+      await fetch(base + 'api/ingest/ad-spend', { method: 'POST', headers: AH,
         body: JSON.stringify({ source: 'affiliatehub', items: [{ date: '2026-07-10', shop: 'TikTok นายหน้า', amount: 765.5 }] }) });
-      await p.click('#main [data-act="owner:reload"]');
-      await p.waitForFunction(() => OWNER.ads.some((a) => a.shop === 'TikTok นายหน้า'), null, { timeout: 10000 });
-      await p.waitForTimeout(150);
-      const kAff = await p.evaluate(() => document.getElementById('main').textContent);
-      ok('★ ทุกร้าน: บอกว่าค่าแอดรวม TikTok นายหน้า 765.50 ที่ไม่มียอดขายคู่ · ที่มาเป็น AffiliateHub', /TikTok นายหน้า 765\.50 ซึ่งไม่มียอดขายในหน้านี้/.test(kAff)
-        && /AffiliateHub/.test(kAff));
-      /* ค่าคอมนายหน้าเข้ามา: ช่องนายหน้ามีรายได้คู่กับค่าแอดแล้ว */
-      await fetch(base + 'api/ingest/sales', { method: 'POST', headers: { authorization: 'Bearer k-123', 'content-type': 'application/json' },
+      await fetch(base + 'api/ingest/sales', { method: 'POST', headers: AH,
         body: JSON.stringify({ source: 'affiliatehub', items: [{ date: '2026-07-10', shop: 'TikTok นายหน้า', kind: 'affiliate', gmv: 20000, received: 2400 }] }) });
       await p.click('#main [data-act="owner:reload"]');
-      await p.waitForFunction(() => OWNER.sales.some((x) => x.kind === 'affiliate'), null, { timeout: 10000 });
+      await p.waitForFunction(() => OWNER.sales.some((x) => x.kind === 'affiliate') && OWNER.ads.some((a) => a.shop === 'TikTok นายหน้า'), null, { timeout: 10000 });
       await p.waitForTimeout(150);
-      const kCom = await p.evaluate(() => document.getElementById('main').textContent);
-      ok('★ ค่าคอมนายหน้าเข้ามาแล้ว: เงินที่ได้รับบอกว่ารวมค่าคอมจาก AffiliateHub 2,400 · ไม่มีข้อความค่าแอดไม่มียอดขายคู่อีก',
-        /รวมค่าคอมนายหน้า \(AffiliateHub\) 2,400\.00/.test(kCom) && /นายหน้าจาก AffiliateHub/.test(kCom)
-        && !/ซึ่งไม่มียอดขายในหน้านี้/.test(kCom), kCom.slice(0, 160));
-      await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok นายหน้า') + '"]');
+      const shop2 = await rowIn('ร้านค้า (SellerHub)', '10/07/2569');
+      ok('★ ค่าแอดนายหน้าไม่ปนฝั่งร้าน: ร้านค้ายังเป็นค่าแอด 1,234.50 กำไร 5,765.50', shop2 && shop2[5] === '1,234.50' && shop2[6] === '5,765.50', JSON.stringify(shop2));
+      const sum = await cardText('ภาพรวม');
+      /* ร้านค้า 5,765.50 · นายหน้า 2,400 − 765.50 = 1,634.50 · รวม 7,400 */
+      ok('★ สรุปบนสุด: ร้านค้า 5,765.50 · นายหน้า 1,634.50 (ค่าคอม 2,400 ค่าแอด 765.50) · รวมสองฝั่ง 7,400', /5,765\.50/.test(sum)
+        && /1,634\.50/.test(sum) && /ค่าคอม 2,400\.00/.test(sum) && /ค่าแอดนายหน้า 765\.50/.test(sum) && /7,400\.00/.test(sum), sum.slice(0, 220));
+      await p.click('#main [data-act="owntab:aff"]');
       await p.waitForTimeout(150);
-      const nRow = await shRow();
-      /* นายหน้า 10 ก.ค.: ขายได้ 20,000 ค่าคอม 2,400 ค่าแอด 765.50 → กำไร 1,634.50 */
-      ok('★ เลือกนายหน้า: ค่าคอม 2,400 − ค่าแอด 765.50 = กำไร 1,634.50', nRow && nRow[1] === '20,000.00' && nRow[3] === '2,400.00'
-        && nRow[5] === '765.50' && nRow[6] === '1,634.50', JSON.stringify(nRow));
-      await p.click('#main [data-act="ownshop:"]');
+      const nRow = await rowIn('นายหน้า (AffiliateHub)', '10/07/2569');
+      /* นายหน้า 10 ก.ค.: ขายได้ 20,000 ค่าคอม 2,400 ค่าแอด 765.50 → กำไร 1,634.50 · ROAS 26.13 · ค่าแอด 31.9% ของค่าคอม */
+      ok('★ แท็บนายหน้า: ยอดขายของช่อง 20,000 · ค่าคอม 2,400 · ค่าแอด 765.50 · กำไร 1,634.50 · ROAS 26.13 · ค่าแอด 31.9% ของค่าคอม',
+        nRow && nRow[1] === '20,000.00' && nRow[2] === '2,400.00' && nRow[3] === '765.50' && nRow[4] === '1,634.50'
+        && nRow[5] === '26.13 เท่า' && nRow[6] === '31.9%', JSON.stringify(nRow));
+      const affText = await p.evaluate(() => document.getElementById('main').textContent);
+      ok('แท็บนายหน้า: รายการค่าแอดนายหน้ามีแต่ของนายหน้า ที่มา AffiliateHub', /ค่าแอดนายหน้า/.test(affText) && /AffiliateHub/.test(affText)
+        && !(await cardText('ค่าแอดนายหน้า')).includes('TikTok ร้าน A'));
+      await p.click('#main [data-act="owntab:shop"]');
       await p.waitForTimeout(150);
       /* รายละเอียดการขายของร้าน A: ค่าธรรมเนียมแยกหมวด ยกเลิก คืนเงิน และรายสินค้า */
       const H = { authorization: 'Bearer k-123', 'content-type': 'application/json' };
@@ -205,31 +212,45 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.click('#main [data-act="owner:reload"]');
       await p.waitForFunction(() => OWNER.products.length === 2, null, { timeout: 10000 });
       await p.waitForTimeout(150);
-      const cards = await p.evaluate(() => Array.from(document.querySelectorAll('#main section.card')).map((c) => c.textContent));
-      const feeCard = cards.find((t) => /ค่าธรรมเนียม ยกเลิก และคืนเงิน/.test(t)) || '';
+      const feeCard = await cardText('ค่าธรรมเนียม ยกเลิก และคืนเงิน');
       ok('★ การ์ดค่าธรรมเนียม: รวม 1,500 ค่าคอม 1,200 ส่วนลดผู้ขาย 250 ยกเลิก 870 (3 ออร์เดอร์) คืนเงิน 199 (1 รายการ)',
         /1,500\.00/.test(feeCard) && /ค่าคอมมิชชั่น1,200\.00/.test(feeCard) && /250\.00/.test(feeCard) && /870\.00/.test(feeCard)
         && /3 ออร์เดอร์/.test(feeCard) && /199\.00/.test(feeCard) && /1 รายการ/.test(feeCard), feeCard.slice(0, 200));
-      const prodRow = (name) => p.evaluate((n) => { const sec = Array.from(document.querySelectorAll('#main section.card')).find((c) => /ยอดขายรายสินค้า/.test(c.querySelector('h2').textContent));
-        const tr = sec && Array.from(sec.querySelectorAll('tbody tr')).find((x) => x.textContent.indexOf(n) >= 0);
-        return tr ? Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim()) : null; }, name);
-      const pr1 = await prodRow('เจลฟอกฟัน');
+      const pr1 = await rowIn('ยอดขายรายสินค้า', 'เจลฟอกฟัน');
       ok('★ การ์ดรายสินค้า: เจลฟอกฟัน 20 ชิ้น ยอด 6,000 ได้รับ 5,000 ต้นทุน 1,800 กำไร 3,200 (53.3%)', pr1 && pr1[1] === '20' && pr1[2] === '6,000.00'
         && pr1[4] === '5,000.00' && pr1[5] === '1,800.00' && pr1[6] === '3,200.00' && pr1[7] === '53.3%', JSON.stringify(pr1));
-      const pr2 = await prodRow('สครับ');
+      const pr2 = await rowIn('ยอดขายรายสินค้า', 'สครับ');
       ok('สินค้าที่ยังไม่ใส่ต้นทุน: บอกว่ายังไม่ใส่ ไม่คิดกำไร', pr2 && pr2[5] === 'ยังไม่ใส่ต้นทุน' && pr2[6] === '—', JSON.stringify(pr2));
       await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok ร้าน B') + '"]');
       await p.waitForTimeout(150);
-      ok('เลือกร้าน B: การ์ดรายสินค้าว่าง (สินค้าเป็นของร้าน A)', await p.evaluate(() => /ยังไม่มียอดขายรายสินค้าในงวดนี้/.test(document.getElementById('main').textContent)));
-      const shB = await shRow();
+      ok('เลือกร้าน B: การ์ดรายสินค้าว่าง (สินค้าเป็นของร้าน A)', /ยังไม่มียอดขายรายสินค้าในงวดนี้/.test(await cardText('ยอดขายรายสินค้า')));
+      const shB = await rowIn('ร้านค้า (SellerHub)', '10/07/2569');
       ok('★ เลือกร้าน B: ยอดขาย 4,000 ไม่มีค่าแอด (ค่าแอดเป็นของร้าน A) กำไร 2,000', shB && shB[1] === '4,000.00' && shB[5] === '—' && shB[6] === '2,000.00', JSON.stringify(shB));
+      ok('ตัวเลือกร้านในแท็บร้านค้าไม่มีรายการนายหน้า', !(await p.evaluate(() => !!document.querySelector('#main [data-act="ownshop:' + encodeURIComponent('TikTok นายหน้า') + '"]'))));
       await p.click('#main [data-act="ownshop:"]');
-      await p.click('#main [data-act="ownbasis:books"]');
+      await p.click('#main [data-act="owntab:books"]');
       await p.waitForTimeout(150);
-      ok('★ สลับไปยอดขายตามบัญชีได้ (สมุดว่าง ยอดขาย 0 ค่าแอดทุกร้านรวมนายหน้า 2,000)', await p.evaluate(() => /ยอดขายตามบัญชี/.test(document.querySelector('#main .card-sub').textContent)
-        && /2,000\.00/.test(document.querySelector('#main .kpis').textContent)));
-      await p.click('#main [data-act="ownbasis:sellerhub"]');
+      ok('★ แท็บตามบัญชี: สมุดว่าง ยอดขาย 0 ค่าแอดทุกร้านรวมนายหน้า 2,000', /ยอดขายตามบัญชี/.test(await cardText('ตามบัญชี'))
+        && /2,000\.00/.test(await cardText('ตามบัญชี')));
+
+      /* บริษัทที่รับข้อมูล: ย้ายไปบริษัทอื่นแล้วกดให้บริษัทนี้รับกลับ */
+      const OWN = { 'content-type': 'application/json', 'x-passcode': Buffer.from('owner-999').toString('base64') };
+      const away = await fetch(base + 'api/feed-book', { method: 'PUT', headers: OWN, body: JSON.stringify({ book: 'other-co', move: true }) }).then((r) => r.json());
+      ok('ย้ายข้อมูลที่รับมาไปบริษัทอื่นได้ (ค่าแอดที่ระบบส่ง · ยอดขาย · รายสินค้า)', away.ok && away.moved.ads === 2 && away.moved.sales === 3
+        && away.moved.products === 2, JSON.stringify(away.moved));
+      await p.evaluate(() => { OWNER.feed = undefined; OWNER.key = ''; OWNER.tab = ''; render(); });
+      await p.waitForSelector('#main [data-act="feed:here"]', { timeout: 10000 });
+      const gone = await p.evaluate(() => ({ note: document.getElementById('main').textContent, sales: OWNER.sales.length }));
+      ok('★ หน้านี้บอกว่าข้อมูลส่งเข้าบริษัทอื่นอยู่ พร้อมปุ่มให้บริษัทนี้รับแทน · ยอดของบริษัทนี้หายไปตามที่ย้าย',
+        /ส่งเข้าบริษัทอื่นอยู่/.test(gone.note) && /other-co/.test(gone.note) && gone.sales === 0, gone.sales + '');
+      await p.click('#main [data-act="feed:here"]');
+      await p.waitForFunction(() => OWNER.feed && OWNER.feed.book === SYNC.book && OWNER.sales.length === 3, null, { timeout: 10000 });
       await p.waitForTimeout(150);
+      ok('★ กดให้บริษัทนี้รับแทน: ข้อมูลย้ายกลับ ปุ่มหายไป กลับมาที่แท็บร้านค้า', await p.evaluate(() => !document.querySelector('#main [data-act="feed:here"]')
+        && document.querySelector('#main [data-act="owntab:shop"]').classList.contains('on')));
+      const ing2 = await fetch(base + 'api/ingest/ad-spend', { method: 'POST', headers: AH,
+        body: JSON.stringify({ items: [{ date: '2026-07-11', shop: 'TikTok ร้าน A', amount: 10 }] }) }).then((r) => r.json());
+      ok('ระบบอื่นส่งมาโดยไม่ระบุบริษัท → เข้าบริษัทที่เลือกไว้', ing2.book === (await p.evaluate(() => SYNC.book)), ing2.book);
       await p.click('#main [data-act="owner:logout"]');
       await p.waitForSelector('[name="passcode"]', { timeout: 10000 });
       ok('★ ออกจากระบบแล้วเบราว์เซอร์ลืมรหัส กลับมาหน้าใส่รหัสผ่าน', await p.evaluate(() => !localStorage.getItem('financii.pass.v2')

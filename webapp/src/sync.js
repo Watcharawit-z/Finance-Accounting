@@ -14,6 +14,7 @@ const SYNC = {
   ownerLogin: false,      // เซิร์ฟเวอร์ตั้งรหัสเจ้าของไว้
   ingest: false,          // เซิร์ฟเวอร์รับค่าแอดจากระบบอื่นได้ (ตั้ง APP_INGEST_KEY แล้ว)
   affiliatehub: false,    // เซิร์ฟเวอร์ดึงฝั่งนายหน้าจาก AffiliateHub เอง (ตั้ง AFFILIATEHUB_API_KEY แล้ว)
+  affiliateLabel: 'TikTok นายหน้า',  // ชื่อรายการฝั่งนายหน้าที่ AffiliateHub ใช้ — แยกสองฝั่งในหน้าเจ้าของ
   build: '',              // รุ่นของหน้าเว็บที่โหลดมา · newBuild = รุ่นใหม่ที่เจอบนเซิร์ฟเวอร์ (แถบให้รีเฟรช)
   newBuild: '',
   buildWatch: null,
@@ -262,6 +263,7 @@ async function syncMe() {
     SYNC.ownerLogin = Boolean(b.ownerLogin);
     SYNC.ingest = Boolean(b.ingest);
     SYNC.affiliatehub = Boolean(b.affiliatehub);
+    if (b.affiliateLabel) SYNC.affiliateLabel = String(b.affiliateLabel);
     SYNC.teamPassSet = b.teamPassSet !== false;
     SYNC.teamPassFrom = b.teamPassFrom || null;
   } catch (e) { SYNC.role = null; }
