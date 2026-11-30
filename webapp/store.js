@@ -630,6 +630,26 @@ async function moveFed(fromBook, toBook) {
   });
 }
 
+/** เดือนที่มีข้อมูลในส่วนของเจ้าของ (ค่าแอด ยอดขายร้าน ค่าคอมนายหน้า) — ให้หน้าเจ้าของพาไปเดือนที่มีข้อมูลได้
+    [{ month: 'YYYY-MM', ads, gmv, commission, last: 'YYYY-MM-DD' }] เรียงจากเก่าไปใหม่ */
+async function ownerMonths(book) {
+  if (!validBook(book)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
+  return withClient(async function (c) {
+    const r = await c.query(`
+      SELECT m, sum(ads)::text AS ads, sum(gmv)::text AS gmv, sum(commission)::text AS commission,
+             to_char(max(last), 'YYYY-MM-DD') AS last FROM (
+        SELECT to_char(day, 'YYYY-MM') AS m, sum(amount) AS ads, 0 AS gmv, 0 AS commission, max(day) AS last
+          FROM financii_ad_spend WHERE book = $1 GROUP BY 1
+        UNION ALL
+        SELECT to_char(day, 'YYYY-MM'), 0, sum(CASE WHEN kind = 'affiliate' THEN 0 ELSE gmv END),
+               sum(CASE WHEN kind = 'affiliate' THEN received ELSE 0 END), max(day)
+          FROM financii_shop_sales WHERE book = $1 GROUP BY 1
+      ) x GROUP BY m ORDER BY m`, [book]);
+    const n = (v) => Math.round(Number(v || 0) * 100) / 100;
+    return r.rows.map((x) => ({ month: x.m, ads: n(x.ads), gmv: n(x.gmv), commission: n(x.commission), last: x.last }));
+  });
+}
+
 async function healthy() {
   if (!enabled()) return false;
   try { await withClient((c) => c.query('SELECT 1')); return true; }
@@ -638,4 +658,4 @@ async function healthy() {
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
   adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems,
-  productsReplace, productsList, cleanProductBatch, settingGet, settingSet, moveFed, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  productsReplace, productsList, cleanProductBatch, settingGet, settingSet, moveFed, ownerMonths, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

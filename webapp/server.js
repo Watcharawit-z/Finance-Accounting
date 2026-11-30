@@ -295,6 +295,13 @@ async function api(req, res, url, query) {
     return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
   }
 
+  /* เดือนที่มีข้อมูลของเจ้าของในบริษัทนี้ — หน้าเจ้าของใช้พาไปเดือนที่มีข้อมูล (งวดที่เปิดอยู่อาจยังว่าง) */
+  if (url === '/api/sales/months') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
+    if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
+    return json(res, 200, { book, months: await store.ownerMonths(book) });
+  }
+
   if (url === '/api/sales/products') {
     if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
     if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
