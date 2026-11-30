@@ -18,11 +18,11 @@ const ah = require('./affiliatehub');
 (async () => {
   console.log('\n[1] แยกฝั่งนายหน้าจากคำตอบของ AffiliateHub');
   const SPEND = { updated_at: '2026-11-29T10:00:00Z', rows: [
-    { date: '2026-11-27', belongs_to: 'brand', spend: 900 },        // ช่องแบรนด์ — มาทาง SellerHub
-    { date: '2026-11-27', belongs_to: 'affiliate', spend: 300.25 },
-    { date: '2026-11-27', belongs_to: 'affiliate', spend: 100 },
-    { date: '2026-11-27', belongs_to: 'client', spend: 777 },       // ของลูกค้า — ไม่เข้า
-    { date: '2026-11-28', belongs_to: 'client', spend: 50 },        // วันที่มีแต่ของลูกค้า → นายหน้า 0
+    { date: '2026-11-27', belongs_to: 'brand', spend: 900, format: 'product' },   // Product GMV Max — ของร้าน มาทาง SellerHub
+    { date: '2026-11-27', belongs_to: 'affiliate', spend: 300.25, format: 'live', tiktok_account: 'ช่องนายหน้า ก' },
+    { date: '2026-11-27', belongs_to: 'affiliate', spend: 100, format: 'live', tiktok_account: 'ช่องนายหน้า ข' },
+    { date: '2026-11-27', belongs_to: 'client', spend: 777, format: 'live', tiktok_account: 'บาโบรีวิว' },  // ของลูกค้า — ไม่เข้า
+    { date: '2026-11-28', belongs_to: 'client', spend: 50, format: 'live', tiktok_account: 'บาโบรีวิว' },   // วันที่มีแต่ของลูกค้า → นายหน้า 0
   ] };
   const EARN = { rows: [
     { date: '2026-11-27', belongs_to: 'affiliate', gmv: 12000, commission: 1500.5 },
@@ -34,6 +34,16 @@ const ah = require('./affiliatehub');
   ok('★ ค่าคอมต่อวัน: เฉพาะช่องนายหน้า', JSON.stringify(ah.earningsByDay(EARN))
     === JSON.stringify({ '2026-11-27': { gmv: 12000, commission: 1500.5 }, '2026-11-28': { gmv: 3000, commission: 400 } }));
   ok('AffiliateHub รุ่นที่ยังไม่บอก belongs_to → แยกไม่ได้ (null) ไม่เขียนอะไร', ah.spendByDay({ rows: [{ date: '2026-11-27', spend: 5 }] }) === null);
+  const bd = ah.spendBreakdown(SPEND);
+  ok('★ แยกค่าแอดทั้งหมดเป็นของร้าน / นายหน้า / ลูกค้า พร้อมชื่อช่อง เรียงจากยอดมาก', bd.brand.spend === 900 && bd.brand.channels[0].name === 'Product GMV Max'
+    && bd.affiliate.spend === 400.25 && bd.affiliate.channels.map((c) => c.name).join() === 'ช่องนายหน้า ก,ช่องนายหน้า ข'
+    && bd.client.spend === 827 && bd.client.channels[0].name === 'บาโบรีวิว', JSON.stringify(bd));
+  const cmp = ah.compareStored({ '2026-11-26': 5, '2026-11-27': 400.25, '2026-11-28': 0 },
+    [{ date: '2026-11-27', shop: 'TikTok นายหน้า', amount: '400.25' }, { date: '2026-11-29', shop: 'TikTok นายหน้า', amount: '10.00' },
+      { date: '2026-11-29', shop: 'ร้าน A', amount: '99' }], '2026-11-26', '2026-11-30');
+  ok('★ เทียบกับที่เก็บไว้: วันที่ตรงไม่ฟ้อง · วันที่เก็บไว้แต่ AffiliateHub ไม่มีฟ้อง · ไม่นับวันแรกของช่วง · ไม่นับร้านอื่น',
+    cmp.ok === false && cmp.days === 3 && cmp.diff.length === 1 && cmp.diff[0].date === '2026-11-29' && cmp.diff[0].stored === 10
+    && cmp.ah === 400.25 && cmp.stored === 410.25, JSON.stringify(cmp));
   const w = ah.windowDays(7, Date.parse('2026-11-29T20:00:00Z'));
   ok('ช่วง 7 วันตามเวลาไทย (ตี 3 วันที่ 30 ไทย = วันที่ 30)', w.from === '2026-11-24' && w.to === '2026-11-30', w.from + ' – ' + w.to);
 
@@ -97,6 +107,15 @@ const ah = require('./affiliatehub');
       byDay['2026-11-27'] && byDay['2026-11-27'].shop === 'TikTok นายหน้า' && byDay['2026-11-27'].amount === '400.25'
       && byDay['2026-11-27'].source === 'affiliatehub' && byDay['2026-11-28'].amount === '0.00' && ads.body.items.length === 2,
       JSON.stringify(ads.body.items.map((x) => x.date + ' ' + x.shop + ' ' + x.amount)));
+    const firstEarn = seen.find((x) => x.path === '/api/v1/affiliate/earnings');
+    ok('★ ค่าคอมรอบแรกอ่านย้อนหลัง 400 วัน (AffiliateHub เก็บรายวันไว้นานกว่าค่าแอด — ดูทั้งปีได้)', firstEarn
+      && (Date.parse(firstEarn.to) - Date.parse(firstEarn.from)) / 86400000 === 399, firstEarn && firstEarn.from + ' – ' + firstEarn.to);
+    for (let i = 0; i < 50 && !/ตรวจกับที่เก็บไว้/.test(log); i++) await wait(100);
+    const line = log.split('\n').find((x) => /^AffiliateHub \d{4}-/.test(x)) || '';
+    ok('★ เขียนสรุปลง log: นายหน้า 400.25 (ชื่อช่อง) · ของร้าน 900 · ของลูกค้า 827 (บาโบรีวิว) · ค่าคอม · ตรงกับที่เก็บไว้',
+      /นายหน้า 400\.25 \(ช่องนายหน้า ก 300\.25, ช่องนายหน้า ข 100\.00\)/.test(line) && /ของร้าน \(ไปทาง SellerHub\) 900\.00 \(Product GMV Max/.test(line)
+      && /ของลูกค้า \(ไม่นับ\) 827\.00 \(บาโบรีวิว 827\.00\)/.test(line) && /ค่าคอมนายหน้า 1,900\.50/.test(line)
+      && /ค่าแอดเก่าสุดที่ AffiliateHub มี 2026-11-27/.test(line) && /ตรวจกับที่เก็บไว้: ตรงกัน/.test(line), line);
     const sales = await call('/api/sales?from=2026-11-01&to=2026-11-30', as('owner-999'));
     const s27 = sales.body.items.find((x) => x.date === '2026-11-27');
     ok('★ ค่าคอมเข้าเป็นรายได้ของรายการเดียวกัน (kind affiliate): ยอดขาย 12,000 ค่าคอม 1,500.50 — ไม่รวมของลูกค้า',
@@ -105,6 +124,10 @@ const ah = require('./affiliatehub');
     const st = await call('/api/affiliatehub', as('owner-999'));
     ok('สถานะ: ดึงสำเร็จ บอกช่วง ค่าแอด และค่าคอมของช่วง', st.status === 200 && st.body.ok === true && st.body.on === true
       && Math.abs(st.body.spend - 400.25) < 1e-9 && Math.abs(st.body.commission - 1900.5) < 1e-9 && !!st.body.at, JSON.stringify(st.body));
+    ok('สถานะมีการแยกค่าแอดตามเจ้าของ และผลตรวจกับที่เก็บไว้', st.body.breakdown && st.body.breakdown.client.spend === 827
+      && st.body.check && st.body.check.ok === true && st.body.oldest === '2026-11-27' && st.body.wide
+      && st.body.wide.breakdown.affiliate.spend === 400.25 && (Date.parse(st.body.wide.to) - Date.parse(st.body.wide.from)) / 86400000 === 44,
+      JSON.stringify(st.body.check));
     ok('★ รหัสทีมบัญชีดูสถานะและสั่งดึงไม่ได้ (403)', (await call('/api/affiliatehub', as('staff-111'))).status === 403
       && (await call('/api/affiliatehub/run', as('staff-111', { method: 'POST' }))).status === 403);
     ok('/api/me บอกว่าดึง AffiliateHub อยู่', (await call('/api/me', as('owner-999'))).body.affiliatehub === true);

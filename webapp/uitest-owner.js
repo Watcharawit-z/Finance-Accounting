@@ -23,6 +23,12 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   ok('เมนูภาพรวมมี "ยอดขาย กำไร ค่าแอด"', await navHas());
   await page.evaluate(() => dispatch('go:ownerdaily'));
   await page.waitForTimeout(250);
+  const pk = await page.evaluate(() => ({ label: document.querySelector('#periodWrap .pw-label').textContent,
+    val: document.getElementById('periodSel').value, now: ownerToday().slice(0, 7), period: STATE.period }));
+  ok('★ ปุ่มมุมขวาบนในหน้านี้เป็น "ดูข้อมูล" เริ่มที่เดือนปัจจุบัน', pk.label === 'ดูข้อมูล' && pk.val === 'm:' + pk.now, JSON.stringify(pk));
+  await page.selectOption('#periodSel', 'm:2026-10');
+  await page.waitForTimeout(250);
+  ok('เลือกเดือนที่ดูในหน้านี้ ไม่เปลี่ยนงวดบัญชี', await page.evaluate(() => STATE.period) === pk.period);
   const k0 = await page.evaluate(() => document.querySelector('#main .kpis').textContent);
   ok('★ ยอดขาย 2,100 (ก่อนภาษี) กำไรขั้นต้น 1,400 ก่อนมีค่าแอด', /2,100\.00/.test(k0) && /1,400\.00/.test(k0), k0.slice(0, 120));
 
@@ -136,7 +142,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.fill('#modal [name="ownerPass"]', 'owner-999');
       await p.click('#modal [data-act="modal:submit"]');
       await p.waitForFunction(() => SYNC.role === 'owner', null, { timeout: 10000 });
-      await p.evaluate(() => { STATE.period = '2026-07'; OWNER.key = ''; render(); });
+      await p.evaluate(() => { STATE.screen = 'ownerdaily'; render(); dispatch('ownview:m:2026-07'); });
       await p.waitForFunction(() => OWNER.ads.length > 0, null, { timeout: 10000 });
       const ow = await p.evaluate(() => ({ nav: Array.from(document.querySelectorAll('#nav .nav-i')).some((e) => /ค่าแอด/.test(e.textContent)),
         list: document.getElementById('main').textContent }));
@@ -223,7 +229,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       ok('สินค้าที่ยังไม่ใส่ต้นทุน: บอกว่ายังไม่ใส่ ไม่คิดกำไร', pr2 && pr2[5] === 'ยังไม่ใส่ต้นทุน' && pr2[6] === '—', JSON.stringify(pr2));
       await p.click('#main [data-act="ownshop:' + encodeURIComponent('TikTok ร้าน B') + '"]');
       await p.waitForTimeout(150);
-      ok('เลือกร้าน B: การ์ดรายสินค้าว่าง (สินค้าเป็นของร้าน A)', /ยังไม่มียอดขายรายสินค้าในงวดนี้/.test(await cardText('ยอดขายรายสินค้า')));
+      ok('เลือกร้าน B: การ์ดรายสินค้าว่าง (สินค้าเป็นของร้าน A)', /ยังไม่มียอดขายรายสินค้าในช่วงนี้/.test(await cardText('ยอดขายรายสินค้า')));
       const shB = await rowIn('ร้านค้า (SellerHub)', '10/07/2569');
       ok('★ เลือกร้าน B: ยอดขาย 4,000 ไม่มีค่าแอด (ค่าแอดเป็นของร้าน A) กำไร 2,000', shB && shB[1] === '4,000.00' && shB[5] === '—' && shB[6] === '2,000.00', JSON.stringify(shB));
       ok('ตัวเลือกร้านในแท็บร้านค้าไม่มีรายการนายหน้า', !(await p.evaluate(() => !!document.querySelector('#main [data-act="ownshop:' + encodeURIComponent('TikTok นายหน้า') + '"]'))));
@@ -252,33 +258,63 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
         body: JSON.stringify({ items: [{ date: '2026-07-11', shop: 'TikTok ร้าน A', amount: 10 }] }) }).then((r) => r.json());
       ok('ระบบอื่นส่งมาโดยไม่ระบุบริษัท → เข้าบริษัทที่เลือกไว้', ing2.book === (await p.evaluate(() => SYNC.book)), ing2.book);
 
-      /* งวดที่เปิดอยู่ไม่มีข้อมูล → พาไปเดือนล่าสุดที่มีข้อมูลเอง (ครั้งเดียว) · เลือกงวดว่างเองทีหลังได้ บอกเดือนที่มีข้อมูลพร้อมปุ่มไปดู */
+      /* ปุ่ม "ดูข้อมูล": เริ่มที่เดือนปัจจุบันทุกครั้งที่เข้าหน้านี้ · ทั้งปีสรุปรายเดือน · ไม่เปลี่ยนงวดบัญชี · ช่วงที่ว่างบอกเดือนที่มีข้อมูล */
       await fetch(base + 'api/ingest/sales', { method: 'POST', headers: AH, body: JSON.stringify({ items: [
         { date: '2026-11-05', shop: 'TikTok ร้าน A', gmv: 3000, orders: 9, received: 2500, cogs: 900 }] }) });
-      const periods = await p.evaluate(() => DB.periods.map((x) => x.code));
-      ok('(งวดบัญชีของบริษัททดสอบมี ก.ย. และ พ.ย. 2569)', periods.indexOf('2026-09') >= 0 && periods.indexOf('2026-11') >= 0, periods.join(','));
-      await p.evaluate(() => { OWNER.jumped = {}; OWNER.tab = ''; STATE.period = '2026-09'; OWNER.key = ''; render(); });
-      await p.waitForFunction(() => STATE.period === '2026-11' && !OWNER.loading && OWNER.sales.length > 0, null, { timeout: 10000 });
+      const acct = await p.evaluate(() => STATE.period);
+      await p.evaluate(() => dispatch('go:dashboard'));
       await p.waitForTimeout(150);
-      const jumped = await p.evaluate(() => ({ toast: (document.getElementById('toast')).textContent,
-        shop: document.querySelector('#main [data-act="owntab:shop"]').classList.contains('on') }));
-      ok('★ เปิดงวดที่ไม่มีข้อมูล (ก.ย.) → พาไป พ.ย. 2569 เดือนล่าสุดที่มีข้อมูลเอง บอกให้รู้ · เปิดแท็บร้านค้า',
-        /เปิด พฤศจิกายน 2569 ให้แล้ว/.test(jumped.toast) && jumped.shop, jumped.toast.slice(0, 160));
-      ok('ยอดขาย พ.ย. แสดง 3,000', (await rowIn('ร้านค้า (SellerHub)', '05/11/2569') || [])[1] === '3,000.00');
-      await p.evaluate(() => dispatch('period:2026-09'));
-      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2026-09') > 0, null, { timeout: 10000 });
+      const top = await p.evaluate(() => ({ label: document.querySelector('#periodWrap .pw-label').textContent, val: document.getElementById('periodSel').value }));
+      ok('หน้าอื่นปุ่มมุมขวาบนกลับเป็น "งวดบัญชี" ตามเดิม', top.label === 'งวดบัญชี' && top.val === acct, JSON.stringify(top));
+      await p.evaluate(() => { OWNER.tab = ''; dispatch('go:ownerdaily'); });
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf(ownerToday().slice(0, 7)) > 0, null, { timeout: 10000 });
+      const v = await p.evaluate(() => ({ view: OWNER.view, now: ownerToday().slice(0, 7), sel: document.getElementById('periodSel').value,
+        label: document.querySelector('#periodWrap .pw-label').textContent,
+        opts: Array.from(document.querySelectorAll('#periodSel option')).map((o) => o.value) }));
+      ok('★ ออกไปหน้าอื่นแล้วกลับมา → เริ่มที่เดือนปัจจุบันเสมอ (ไม่ค้างที่ ก.ค. ที่เลือกไว้)', v.view.kind === 'month' && v.view.code === v.now
+        && v.sel === 'm:' + v.now && v.label === 'ดูข้อมูล', JSON.stringify(v.view) + ' ' + v.sel);
+      ok('ตัวเลือก: ทั้งปี 2569 และรายเดือน ไม่มีเดือนในอนาคต', v.opts.indexOf('y:2026') >= 0 && v.opts.indexOf('m:2026-07') >= 0
+        && v.opts.every((o) => o[0] !== 'm' || o.slice(2) <= v.now), v.opts.slice(0, 6).join(','));
+      await p.selectOption('#periodSel', 'y:2026');
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2026-01-01|2026-12-31') > 0, null, { timeout: 10000 });
+      await p.evaluate(() => dispatch('owntab:shop'));
+      await p.waitForTimeout(150);
+      const yJul = await rowIn('ร้านค้า (SellerHub)', 'กรกฎาคม 2569');
+      const yNov = await rowIn('ร้านค้า (SellerHub)', 'พฤศจิกายน 2569');
+      ok('★ ทั้งปี 2569: ร้านค้าสรุปรายเดือน ก.ค. ยอดขาย 14,000 · 50 ออร์เดอร์ · ค่าแอดร้าน 1,244.50 · พ.ย. 3,000', yJul && yJul[1] === '14,000.00'
+        && yJul[2] === '50' && yJul[5] === '1,244.50' && yNov && yNov[1] === '3,000.00', JSON.stringify([yJul, yNov]));
+      const yInfo = await p.evaluate(() => ({ title: document.querySelector('#main section.card h2').textContent, period: STATE.period,
+        unit: (document.querySelector('#main .legend .unit') || {}).textContent }));
+      ok('ภาพรวมบอก "ทั้งปี 2569" · กราฟเป็นรายเดือน · งวดบัญชีไม่เปลี่ยน', /ภาพรวม ทั้งปี 2569/.test(yInfo.title) && /เดือน/.test(yInfo.unit)
+        && yInfo.period === acct, JSON.stringify(yInfo));
+      const yAd = await rowIn('ค่าแอดร้านค้า', 'กรกฎาคม 2569');
+      ok('ทั้งปี: รายการค่าแอดรวมเป็นรายเดือนต่อร้าน (ร้าน A ก.ค. 2 วัน 1,244.50) ไม่มีปุ่มแก้', yAd && yAd[1] === 'TikTok ร้าน A' && yAd[2] === '2'
+        && yAd[3] === '1,244.50' && !(await p.$('#main [data-act^="owner:edit"]')), JSON.stringify(yAd));
+      await p.evaluate(() => dispatch('owntab:aff'));
+      await p.waitForTimeout(150);
+      const yAff = await rowIn('นายหน้า (AffiliateHub)', 'กรกฎาคม 2569');
+      ok('ทั้งปี: นายหน้าสรุปรายเดือน ก.ค. ค่าคอม 2,400 ค่าแอด 765.50', yAff && yAff[2] === '2,400.00' && yAff[3] === '765.50', JSON.stringify(yAff));
+      await p.evaluate(() => dispatch('owntab:shop'));
+      await p.selectOption('#periodSel', 'm:2026-09');
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2026-09-01') > 0, null, { timeout: 10000 });
       await p.waitForTimeout(150);
       const note = await cardText('กันยายน 2569 ยังไม่มีข้อมูล');
-      ok('★ เลือกงวดว่างเองทีหลัง: ไม่พาไปอีก · บอกว่าไม่มีข้อมูล รายการเดือนที่มีพร้อมยอด และปุ่มไปดู พ.ย.', await p.evaluate(() => STATE.period) === '2026-09'
-        && /ข้อมูลล่าสุดถึง 05\/11\/2569/.test(note) && /กรกฎาคม 2569/.test(note), note.slice(0, 260));
+      ok('★ เลือกเดือนที่ไม่มีข้อมูล: บอกว่าไม่มี · เดือนที่มีข้อมูลพร้อมยอด · ปุ่มไปดู พ.ย.', /ข้อมูลล่าสุดถึง 05\/11\/2569/.test(note)
+        && !!(await p.$('#main [data-act="ownview:m:2026-11"]')), note.slice(0, 200));
       const nov = await rowIn('กันยายน 2569 ยังไม่มีข้อมูล', 'พฤศจิกายน 2569');
       const jul = await rowIn('กันยายน 2569 ยังไม่มีข้อมูล', 'กรกฎาคม 2569');
       ok('ตารางเดือนที่มีข้อมูล: พ.ย. ยอดขายร้าน 3,000 · ก.ค. ค่าคอม 2,400 ค่าแอด 2,010 · ล่าสุดอยู่บน', nov && nov[1] === '3,000.00' && nov[3] === '—'
         && jul && jul[2] === '2,400.00' && jul[3] === '2,010.00', JSON.stringify([nov, jul]));
-      await p.click('#main [data-act="period:2026-11"]');
-      await p.waitForFunction(() => STATE.period === '2026-11' && !OWNER.loading, null, { timeout: 10000 });
+      await p.click('#main [data-act="ownview:m:2026-11"]');
+      await p.waitForFunction(() => !OWNER.loading && OWNER.view.code === '2026-11' && OWNER.key.indexOf('2026-11-01') > 0, null, { timeout: 10000 });
       await p.waitForTimeout(150);
-      ok('กดไปดู → เปิด พ.ย. การ์ดแจ้งหายไป', !(await cardText('พฤศจิกายน 2569 ยังไม่มีข้อมูล')) && !(await cardText('กันยายน 2569 ยังไม่มีข้อมูล')));
+      ok('กดไปดู → เปิด พ.ย. การ์ดแจ้งหายไป ปุ่มมุมขวาบนเป็น พ.ย.', !(await cardText('กันยายน 2569 ยังไม่มีข้อมูล'))
+        && (await p.evaluate(() => document.getElementById('periodSel').value)) === 'm:2026-11'
+        && ((await rowIn('ร้านค้า (SellerHub)', '05/11/2569')) || [])[1] === '3,000.00');
+      await p.selectOption('#periodSel', 'y:2025');
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2025-01-01') > 0, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      ok('ทั้งปีที่ไม่มีข้อมูล (2568) ก็บอกเหมือนกัน', !!(await cardText('ทั้งปี 2568 ยังไม่มีข้อมูล')));
       await p.click('#main [data-act="owner:logout"]');
       await p.waitForSelector('[name="passcode"]', { timeout: 10000 });
       ok('★ ออกจากระบบแล้วเบราว์เซอร์ลืมรหัส กลับมาหน้าใส่รหัสผ่าน', await p.evaluate(() => !localStorage.getItem('financii.pass.v2')

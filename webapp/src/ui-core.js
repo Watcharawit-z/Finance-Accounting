@@ -662,7 +662,8 @@ function render() {
   const periods = DB.periods.map((p) =>
     '<option value="' + p.code + '"' + (p.code === STATE.period ? ' selected' : '') + '>'
     + thPeriod(p.code) + (p.status !== 'open' ? ' (ปิดแล้ว)' : '') + '</option>').join('');
-  document.getElementById('periodSel').innerHTML = periods;
+  /* หน้าเจ้าของ (ยอดขาย กำไร ค่าแอด) ใช้ปุ่มนี้เลือกเดือนหรือทั้งปีที่ดูแทนงวดบัญชี — เริ่มที่เดือนปัจจุบันทุกครั้งที่เปิดหน้า */
+  document.getElementById('periodSel').innerHTML = ownerTopPicker() || periods;
 
   const books = SYNC.books || [];
   const co = DB.company;
