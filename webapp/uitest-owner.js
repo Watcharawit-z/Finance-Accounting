@@ -251,6 +251,34 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const ing2 = await fetch(base + 'api/ingest/ad-spend', { method: 'POST', headers: AH,
         body: JSON.stringify({ items: [{ date: '2026-07-11', shop: 'TikTok ร้าน A', amount: 10 }] }) }).then((r) => r.json());
       ok('ระบบอื่นส่งมาโดยไม่ระบุบริษัท → เข้าบริษัทที่เลือกไว้', ing2.book === (await p.evaluate(() => SYNC.book)), ing2.book);
+
+      /* งวดที่เปิดอยู่ไม่มีข้อมูล → พาไปเดือนล่าสุดที่มีข้อมูลเอง (ครั้งเดียว) · เลือกงวดว่างเองทีหลังได้ บอกเดือนที่มีข้อมูลพร้อมปุ่มไปดู */
+      await fetch(base + 'api/ingest/sales', { method: 'POST', headers: AH, body: JSON.stringify({ items: [
+        { date: '2026-11-05', shop: 'TikTok ร้าน A', gmv: 3000, orders: 9, received: 2500, cogs: 900 }] }) });
+      const periods = await p.evaluate(() => DB.periods.map((x) => x.code));
+      ok('(งวดบัญชีของบริษัททดสอบมี ก.ย. และ พ.ย. 2569)', periods.indexOf('2026-09') >= 0 && periods.indexOf('2026-11') >= 0, periods.join(','));
+      await p.evaluate(() => { OWNER.jumped = {}; OWNER.tab = ''; STATE.period = '2026-09'; OWNER.key = ''; render(); });
+      await p.waitForFunction(() => STATE.period === '2026-11' && !OWNER.loading && OWNER.sales.length > 0, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const jumped = await p.evaluate(() => ({ toast: (document.getElementById('toast')).textContent,
+        shop: document.querySelector('#main [data-act="owntab:shop"]').classList.contains('on') }));
+      ok('★ เปิดงวดที่ไม่มีข้อมูล (ก.ย.) → พาไป พ.ย. 2569 เดือนล่าสุดที่มีข้อมูลเอง บอกให้รู้ · เปิดแท็บร้านค้า',
+        /เปิด พฤศจิกายน 2569 ให้แล้ว/.test(jumped.toast) && jumped.shop, jumped.toast.slice(0, 160));
+      ok('ยอดขาย พ.ย. แสดง 3,000', (await rowIn('ร้านค้า (SellerHub)', '05/11/2569') || [])[1] === '3,000.00');
+      await p.evaluate(() => dispatch('period:2026-09'));
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2026-09') > 0, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      const note = await cardText('กันยายน 2569 ยังไม่มีข้อมูล');
+      ok('★ เลือกงวดว่างเองทีหลัง: ไม่พาไปอีก · บอกว่าไม่มีข้อมูล รายการเดือนที่มีพร้อมยอด และปุ่มไปดู พ.ย.', await p.evaluate(() => STATE.period) === '2026-09'
+        && /ข้อมูลล่าสุดถึง 05\/11\/2569/.test(note) && /กรกฎาคม 2569/.test(note), note.slice(0, 260));
+      const nov = await rowIn('กันยายน 2569 ยังไม่มีข้อมูล', 'พฤศจิกายน 2569');
+      const jul = await rowIn('กันยายน 2569 ยังไม่มีข้อมูล', 'กรกฎาคม 2569');
+      ok('ตารางเดือนที่มีข้อมูล: พ.ย. ยอดขายร้าน 3,000 · ก.ค. ค่าคอม 2,400 ค่าแอด 2,010 · ล่าสุดอยู่บน', nov && nov[1] === '3,000.00' && nov[3] === '—'
+        && jul && jul[2] === '2,400.00' && jul[3] === '2,010.00', JSON.stringify([nov, jul]));
+      await p.click('#main [data-act="period:2026-11"]');
+      await p.waitForFunction(() => STATE.period === '2026-11' && !OWNER.loading, null, { timeout: 10000 });
+      await p.waitForTimeout(150);
+      ok('กดไปดู → เปิด พ.ย. การ์ดแจ้งหายไป', !(await cardText('พฤศจิกายน 2569 ยังไม่มีข้อมูล')) && !(await cardText('กันยายน 2569 ยังไม่มีข้อมูล')));
       await p.click('#main [data-act="owner:logout"]');
       await p.waitForSelector('[name="passcode"]', { timeout: 10000 });
       ok('★ ออกจากระบบแล้วเบราว์เซอร์ลืมรหัส กลับมาหน้าใส่รหัสผ่าน', await p.evaluate(() => !localStorage.getItem('financii.pass.v2')

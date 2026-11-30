@@ -23585,7 +23585,8 @@ EXTRA_INPUT.push(function (t) {
 /* tab: '' = เลือกให้เอง · shop = ร้านค้า (SellerHub) · aff = นายหน้า (AffiliateHub) · books = ตามบัญชี
    feed = บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub { book, name } */
 const OWNER = { key: '', ads: [], sales: [], products: [], ah: undefined, feed: undefined, loading: false, error: '', salesError: '',
-  pick: [], tab: '', widget: undefined };
+  pick: [], tab: '', widget: undefined, months: undefined, jumped: {} };
+/* months = เดือนที่มีข้อมูลในบริษัทนี้ [{ month, ads, gmv, commission, last }] · jumped = บริษัทที่พาไปเดือนที่มีข้อมูลแล้ว (ครั้งเดียวต่อการเปิดเว็บ) */
 function ownerVisible() { return SYNC.mode !== 'server' || SYNC.role === 'owner'; }
 const adsLocalKey = () => 'financii.ads.' + SYNC.book;
 function adsLocalAll() { try { return JSON.parse(lsGet(adsLocalKey()) || '[]'); } catch (e) { return []; } }
@@ -23614,6 +23615,33 @@ async function ownerProductsFetch(from, to) {
   if (!r.ok) throw new Error((b && b.error && b.error.message) || 'อ่านยอดขายรายสินค้าไม่ได้ (HTTP ' + r.status + ')');
   return b.items || [];
 }
+/** เดือนที่มีข้อมูลของเจ้าของ (ค่าแอด ยอดขายร้าน ค่าคอม) — อ่านไม่ได้ก็แค่ไม่มีตัวช่วยพาไปเดือนที่มีข้อมูล */
+async function ownerMonthsFetch() {
+  if (SYNC.mode !== 'server') return [];
+  const r = await fetch('/api/sales/months?book=' + encodeURIComponent(SYNC.book), { headers: syncHeaders() });
+  const b = await r.json().catch(() => null);
+  if (!r.ok || !b) return [];
+  return (b.months || []).filter((m) => m.ads || m.gmv || m.commission);
+}
+/** งวดบัญชีของบริษัทนี้ที่มีข้อมูลของเจ้าของ ล่าสุด */
+function ownerLatestMonth() {
+  const ok = (OWNER.months || []).filter((m) => DB.periods.some((p) => p.code === m.month));
+  return ok.length ? ok[ok.length - 1].month : null;
+}
+/** เปิดหน้านี้ครั้งแรกของบริษัทนี้แล้วงวดที่เลือกไว้ไม่มีข้อมูลเลย — พาไปเดือนล่าสุดที่มีข้อมูลเอง (ครั้งเดียว เลือกงวดเองทีหลังได้) */
+function ownerJump() {
+  if (STATE.screen !== 'ownerdaily' || OWNER.jumped[SYNC.book] || !OWNER.months) return false;
+  OWNER.jumped[SYNC.book] = true;
+  const to = ownerLatestMonth();
+  if (!to || to === STATE.period || OWNER.months.some((m) => m.month === STATE.period)) return false;
+  const was = STATE.period;
+  STATE.period = to; STATE.sel = null;
+  save();
+  render();
+  toast('เปิด ' + thPeriod(to) + ' ให้แล้ว', 'ok', thPeriod(was) + ' ยังไม่มีข้อมูลจาก SellerHub / AffiliateHub — เปลี่ยนงวดได้ที่ปุ่มงวดด้านบน');
+  return true;
+}
+
 /** โหลดค่าแอดและยอดขายจาก SellerHub ของช่วงที่ดูอยู่ — เสร็จแล้ววาดหน้าใหม่ (อันหนึ่งพัง อีกอันยังแสดงได้) */
 function ownerAdsLoad(key, from, to) {
   OWNER.loading = true;
@@ -23624,8 +23652,11 @@ function ownerAdsLoad(key, from, to) {
   const sales = Promise.all([ownerSalesFetch(from, to), ownerProductsFetch(from, to)])
     .then(function (r) { OWNER.sales = r[0]; OWNER.products = r[1]; OWNER.salesError = ''; })
     .catch(function (e) { OWNER.sales = []; OWNER.products = []; OWNER.salesError = e.message; });
-  return Promise.all([ads, sales])
-    .then(function () { OWNER.loading = false; if (STATE.screen === 'ownerdaily') render(); });
+  const months = ownerMonthsFetch()
+    .then(function (m) { OWNER.months = m; })
+    .catch(function () { OWNER.months = []; });
+  return Promise.all([ads, sales, months])
+    .then(function () { OWNER.loading = false; if (!ownerJump() && STATE.screen === 'ownerdaily') render(); });
 }
 /** บันทึกค่าแอด — items = [{ date, shop, amount }] · amount null = ลบ */
 async function ownerAdsSave(items) {
@@ -23733,7 +23764,7 @@ function scOwnerDaily() {
     body = ownerBooksCard(from, to, pick, chips, actions) + ownerAdList(OWNER.ads, pick, 'รายการค่าแอด');
   }
   const links = tab === 'aff' ? ownerAffiliateHubCard() + ownerIngestCard() : ownerIngestCard() + ownerAffiliateHubCard();
-  return ownerFeedNotice() + (server ? ownerSummaryCard(from, to, sd, tab) : '') + body + links;
+  return ownerFeedNotice() + ownerMonthsNotice() + (server ? ownerSummaryCard(from, to, sd, tab) : '') + body + links;
 }
 
 /** สรุปบนสุด: กำไรของร้านค้า ของนายหน้า และรวมสองฝั่ง — กดเพื่อดูรายละเอียดแต่ละฝั่ง */
@@ -23820,6 +23851,30 @@ function ownerFeedNotice() {
     sub: 'ตอนนี้ส่งเข้า "' + f.name + '" — ไม่ใช่บริษัทที่เปิดอยู่',
     actions: btn('feed:here', 'ให้บริษัทนี้รับข้อมูลแทน', 'primary'), noExport: true,
     body: '<div class="note">กดแล้ว ยอดขาย ค่าแอด และค่าคอมที่รับมาแล้วจะย้ายมาบริษัทนี้ และที่ส่งมาหลังจากนี้จะเข้าบริษัทนี้ (ค่าแอดที่กรอกเองไม่ย้าย)</div>',
+  });
+}
+
+/** งวดที่ดูอยู่ไม่มีข้อมูลของเจ้าของ — บอกว่ามีข้อมูลเดือนไหนบ้าง กดไปดูได้ทันที */
+function ownerMonthsNotice() {
+  const ms = OWNER.months;
+  if (SYNC.mode !== 'server' || OWNER.loading || !ms || !ms.length) return '';
+  if (ms.some((m) => m.month === STATE.period)) return '';
+  const inBooks = (code) => DB.periods.some((p) => p.code === code);
+  const jump = ownerLatestMonth();
+  const last = ms[ms.length - 1];
+  const baht = (v) => ({ n: v ? M(String(v)) : 0 });
+  const list = tbl({
+    cols: [{t:'เดือน'}, {t:'ยอดขายร้าน',a:'r'}, {t:'ค่าคอมนายหน้า',a:'r'}, {t:'ค่าแอด',a:'r'}, {t:''}],
+    rows: ms.slice().reverse().map((m) => [thPeriod(m.month), baht(m.gmv), baht(m.commission), baht(m.ads),
+      inBooks(m.month) ? {html: btn('period:' + m.month, 'ดู')} : {dim: 'ไม่มีงวดนี้ในบัญชี'}]),
+  });
+  return card({
+    title: thPeriod(STATE.period) + ' ยังไม่มีข้อมูลจาก SellerHub / AffiliateHub',
+    sub: 'ข้อมูลล่าสุดถึง ' + thDateNum(last.last) + ' — เลือกงวดที่มีข้อมูล',
+    actions: jump ? btn('period:' + jump, 'ไปดู ' + thPeriod(jump), 'primary') : '', noExport: true,
+    body: list
+      + (!inBooks(last.month) ? '<div class="note warn">งวดบัญชีของบริษัทนี้ยังไม่มี ' + esc(thPeriod(last.month))
+        + ' — เปิดปีบัญชีถัดไปก่อน จึงจะดูเดือนนั้นได้</div>' : ''),
   });
 }
 
@@ -24220,7 +24275,7 @@ EXTRA_DISPATCH.push(function (head, rest, arg) {
         return b;
       }); })
       .then(function (b) {
-        OWNER.feed = { book: b.book, name: b.name }; OWNER.key = ''; OWNER.ah = undefined;
+        OWNER.feed = { book: b.book, name: b.name }; OWNER.key = ''; OWNER.ah = undefined; delete OWNER.jumped[SYNC.book];
         toast('บริษัทนี้รับข้อมูลแล้ว', 'ok', 'ย้ายมาแล้ว ยอดขาย ' + b.moved.sales + ' วัน · ค่าแอด ' + b.moved.ads + ' รายการ · รายสินค้า ' + b.moved.products + ' แถว');
         render();
       })

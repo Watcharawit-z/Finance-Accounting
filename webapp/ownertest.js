@@ -192,6 +192,16 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     ok('★ ส่งมาโดยไม่ระบุบริษัท → เข้าบริษัทที่เลือก · ระบุมาเองยังได้ตามที่ระบุ', ing3.body.book === 'co2'
       && (await call('/api/ingest/ad-spend', { method: 'POST', headers: K, body: JSON.stringify({ book: 'default', items: [{ date: '2026-11-21', shop: 'X', amount: 1 }] }) })).body.book === 'default');
     ok('สถานะบอกบริษัทที่เลือก', (await call('/api/feed-book', as('เจ้าของ9999'))).body.book === 'co2');
+
+    console.log('\n[3e] เดือนที่มีข้อมูล (ให้หน้าเจ้าของพาไปเดือนที่มีข้อมูล)');
+    const mo = await call('/api/sales/months?book=co2', as('เจ้าของ9999'));
+    const nov = mo.body.months && mo.body.months.find((m) => m.month === '2026-11');
+    ok('★ บอกเดือนที่มีข้อมูล พร้อมยอดขาย ค่าแอด และวันล่าสุด', mo.status === 200 && mo.body.book === 'co2' && nov
+      && nov.gmv > 0 && nov.ads > 0 && /^2026-11-\d\d$/.test(nov.last), JSON.stringify(mo.body));
+    ok('เรียงจากเก่าไปใหม่', mo.body.months.every((m, i, a) => !i || a[i - 1].month < m.month));
+    ok('★ รหัสร่วมดูไม่ได้ (403)', (await call('/api/sales/months?book=co2', as('ร่วม1234'))).status === 403);
+    const empty = await call('/api/sales/months?book=co9', as('เจ้าของ9999'));
+    ok('บริษัทที่ไม่มีข้อมูล = รายการว่าง', empty.status === 200 && Array.isArray(empty.body.months) && empty.body.months.length === 0, JSON.stringify(empty.body));
   } finally {
     srv.kill();
   }
