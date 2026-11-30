@@ -65,8 +65,13 @@ const ah = require('./affiliatehub');
     seen.push({ path: u.pathname, from: u.searchParams.get('from'), to: u.searchParams.get('to'), auth: req.headers.authorization });
     const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.headers.authorization !== 'Bearer ah-key-1') return send(401, { detail: 'กุญแจ API ไม่ถูกต้องหรือถูกยกเลิกแล้ว' });
-    if (u.pathname === '/api/v1/ads/spend') return send(200, SPEND);
-    if (u.pathname === '/api/v1/affiliate/earnings') return earningsDown ? send(404, { detail: 'Not Found' }) : send(200, EARN);
+    /* เหมือน AffiliateHub จริง: ขอได้ครั้งละไม่เกิน 93 วัน */
+    const span = (Date.parse(u.searchParams.get('to')) - Date.parse(u.searchParams.get('from'))) / 86400000 + 1;
+    if (span > 93) return send(400, { detail: 'ขอได้ครั้งละไม่เกิน 93 วัน' });
+    /* ตอบเฉพาะแถวในช่วงที่ขอ เหมือน AffiliateHub จริง */
+    const inRange = (body) => Object.assign({}, body, { rows: body.rows.filter((r) => r.date >= u.searchParams.get('from') && r.date <= u.searchParams.get('to')) });
+    if (u.pathname === '/api/v1/ads/spend') return send(200, inRange(SPEND));
+    if (u.pathname === '/api/v1/affiliate/earnings') return earningsDown ? send(404, { detail: 'Not Found' }) : send(200, inRange(EARN));
     return send(404, { detail: 'Not Found' });
   });
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
@@ -107,9 +112,15 @@ const ah = require('./affiliatehub');
       byDay['2026-11-27'] && byDay['2026-11-27'].shop === 'TikTok นายหน้า' && byDay['2026-11-27'].amount === '400.25'
       && byDay['2026-11-27'].source === 'affiliatehub' && byDay['2026-11-28'].amount === '0.00' && ads.body.items.length === 2,
       JSON.stringify(ads.body.items.map((x) => x.date + ' ' + x.shop + ' ' + x.amount)));
-    const firstEarn = seen.find((x) => x.path === '/api/v1/affiliate/earnings');
-    ok('★ ค่าคอมรอบแรกอ่านย้อนหลัง 400 วัน (AffiliateHub เก็บรายวันไว้นานกว่าค่าแอด — ดูทั้งปีได้)', firstEarn
-      && (Date.parse(firstEarn.to) - Date.parse(firstEarn.from)) / 86400000 === 399, firstEarn && firstEarn.from + ' – ' + firstEarn.to);
+    const earnCalls = seen.filter((x) => x.path === '/api/v1/affiliate/earnings');
+    const firstRound = [];
+    for (const c of earnCalls) { if (firstRound.length && c.from <= firstRound[firstRound.length - 1].to) break; firstRound.push(c); }
+    const span = (c) => (Date.parse(c.to) - Date.parse(c.from)) / 86400000 + 1;
+    const joined = firstRound.every((c, i) => !i || Date.parse(c.from) - Date.parse(firstRound[i - 1].to) === 86400000);
+    ok('★ ค่าคอมรอบแรกอ่านย้อนหลัง 400 วัน เป็นท่อนละไม่เกิน 93 วัน ต่อกันไม่ขาด (AffiliateHub รับครั้งละไม่เกิน 93 วัน)',
+      firstRound.length === 5 && firstRound.every((c) => span(c) <= 93) && joined
+      && (Date.parse(firstRound[4].to) - Date.parse(firstRound[0].from)) / 86400000 === 399,
+      firstRound.map((c) => c.from + '–' + c.to).join(' · '));
     for (let i = 0; i < 50 && !/ตรวจกับที่เก็บไว้/.test(log); i++) await wait(100);
     const line = log.split('\n').find((x) => /^AffiliateHub \d{4}-/.test(x)) || '';
     ok('★ เขียนสรุปลง log: นายหน้า 400.25 (ชื่อช่อง) · ของร้าน 900 · ของลูกค้า 827 (บาโบรีวิว) · ค่าคอม · ตรงกับที่เก็บไว้',

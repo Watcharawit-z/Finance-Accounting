@@ -62,6 +62,21 @@ async function get(path, from, to) {
   } finally { clearTimeout(t); }
 }
 
+/* AffiliateHub รับช่วงวันที่ได้ครั้งละไม่เกิน 93 วัน — ช่วงยาวกว่านั้นขอเป็นท่อน ๆ ละ 90 วันแล้วรวมแถว */
+const MAX_SPAN = 90;
+const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+async function getChunked(path, from, to) {
+  const rows = [];
+  let updated = '';
+  for (let a = from; a <= to; a = addDay(a, MAX_SPAN)) {
+    const b = addDay(a, MAX_SPAN - 1) < to ? addDay(a, MAX_SPAN - 1) : to;
+    const r = await get(path, a, b);
+    (r.rows || []).forEach((x) => rows.push(x));
+    if (r.updated_at && r.updated_at > updated) updated = r.updated_at;
+  }
+  return { rows, updated_at: updated };
+}
+
 /** ค่าแอดช่องนายหน้าต่อวัน { day: บาท } — AffiliateHub รุ่นที่ยังไม่บอก belongs_to ได้ null (แยกไม่ได้ ไม่เขียน) */
 function spendByDay(payload) {
   const rows = (payload && payload.rows) || [];
@@ -119,8 +134,8 @@ function summaryLine() {
   const b = STATUS.breakdown;
   const money = (x) => Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const side = (k, label) => label + ' ' + money(b[k].spend)
-    + (b[k].channels.length ? ' (' + b[k].channels.slice(0, 8).map((c) => c.name + ' ' + money(c.spend)).join(', ')
-      + (b[k].channels.length > 8 ? ' …' : '') + ')' : '');
+    + (b[k].channels.length ? ' (' + b[k].channels.slice(0, 25).map((c) => c.name + ' ' + money(c.spend)).join(', ')
+      + (b[k].channels.length > 25 ? ' …' : '') + ')' : '');
   const c = STATUS.check;
   return 'AffiliateHub ' + STATUS.from + '–' + STATUS.to + ' → ' + STATUS.book + ' · ค่าแอด: '
     + side('affiliate', 'นายหน้า') + ' · ' + side('brand', 'ของร้าน (ไปทาง SellerHub)') + ' · ' + side('client', 'ของลูกค้า (ไม่นับ)')
@@ -178,7 +193,7 @@ async function runOnce(days, earnDays, say) {
     }
     /* ค่าคอมแยกขั้น — ดึงไม่ได้ เสียเฉพาะค่าคอม ค่าแอดยังเข้า */
     try {
-      const earn = earningsByDay(await get('/api/v1/affiliate/earnings', ew.from, w.to));
+      const earn = earningsByDay(await getChunked('/api/v1/affiliate/earnings', ew.from, w.to));
       const sales = Object.keys(earn).sort().map((d) => ({ date: d, shop: LABEL, kind: 'affiliate',
         gmv: earn[d].gmv, orders: 0, received: earn[d].commission, cogs: 0 }));
       for (let i = 0; i < sales.length; i += 1000) await store.salesUpsert(BOOK, sales.slice(i, i + 1000), 'affiliatehub');
