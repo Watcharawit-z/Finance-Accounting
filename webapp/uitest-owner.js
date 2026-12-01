@@ -315,6 +315,34 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf('2025-01-01') > 0, null, { timeout: 10000 });
       await p.waitForTimeout(150);
       ok('ทั้งปีที่ไม่มีข้อมูล (2568) ก็บอกเหมือนกัน', !!(await cardText('ทั้งปี 2568 ยังไม่มีข้อมูล')));
+
+      /* แถบเลือกช่วงบนหน้า (ปุ่มธรรมดา กดได้ทุกเครื่อง) · ปุ่มมุมขวาบนใช้รายการของเบราว์เซอร์ ไม่เปิดกล่องค้นหา */
+      await p.evaluate(() => dispatch('ownview:m:' + ownerToday().slice(0, 7)));
+      await p.waitForFunction(() => !OWNER.loading && OWNER.key.indexOf(ownerToday().slice(0, 7) + '-01') > 0, null, { timeout: 10000 });
+      const ym = await p.evaluate(() => { const n = ownerToday().slice(0, 7); const d = new Date(Date.UTC(+n.slice(0, 4), +n.slice(5, 7) - 2, 1)); return { now: n, prev: d.toISOString().slice(0, 7) }; });
+      const bar = await p.evaluate(() => Array.from(document.querySelectorAll('#main .owner-period .chip')).map((c) => (c.getAttribute('data-act') || 'ON') + '=' + c.textContent));
+      ok('★ แถบบนหน้า: ‹ เดือนก่อน · เดือนนี้ (เลือกอยู่) · ทั้งปี — ไม่มีเดือนในอนาคต', bar[0] === 'ownview:m:' + ym.prev + '=‹ ' + (await p.evaluate((m) => thPeriod(m), ym.prev))
+        && /^ON=/.test(bar[1]) && !bar.some((x) => /›/.test(x)) && bar.some((x) => x.indexOf('ownview:y:' + ym.now.slice(0, 4)) === 0), bar.join(' | '));
+      await p.click('#main .owner-period [data-act="ownview:m:' + ym.prev + '"]');
+      await p.waitForFunction((m) => !OWNER.loading && OWNER.key.indexOf(m + '-01') > 0, ym.prev, { timeout: 10000 });
+      const afterPrev = await p.evaluate(() => ({ view: OWNER.view.code, sel: document.getElementById('periodSel').value,
+        next: !!document.querySelector('#main .owner-period [data-act="ownview:m:' + ownerToday().slice(0, 7) + '"]') }));
+      ok('★ กด ‹ เดือนก่อนบนหน้า → เปลี่ยนเดือนและโหลดข้อมูล · ปุ่มมุมขวาบนตามไปด้วย · มีปุ่มกลับเดือนนี้', afterPrev.view === ym.prev
+        && afterPrev.sel === 'm:' + ym.prev && afterPrev.next, JSON.stringify(afterPrev));
+      await p.click('#main .owner-period [data-act="ownview:y:' + ym.prev.slice(0, 4) + '"]');
+      await p.waitForFunction(() => !OWNER.loading && OWNER.view.kind === 'year', null, { timeout: 10000 });
+      ok('กดทั้งปีบนหน้า → ดูทั้งปี', (await p.evaluate(() => document.getElementById('periodSel').value)) === 'y:' + ym.prev.slice(0, 4));
+      const nat = await p.evaluate(() => document.getElementById('periodSel').hasAttribute('data-nosearch'));
+      await p.click('#periodSel');
+      await p.waitForTimeout(150);
+      const box = await p.evaluate(() => !!document.querySelector('#selPick.show'));
+      await p.keyboard.press('Escape');
+      ok('★ ปุ่ม "ดูข้อมูล" มุมขวาบนใช้รายการของเบราว์เซอร์ ไม่เปิดกล่องค้นหา (กล่องค้นหาชนกับ Safari บน iPad)', nat && !box, 'nosearch=' + nat + ' box=' + box);
+      await p.evaluate(() => dispatch('go:dashboard'));
+      await p.waitForTimeout(100);
+      ok('หน้าอื่นปุ่มงวดบัญชีกลับเป็นแบบเดิม', !(await p.evaluate(() => document.getElementById('periodSel').hasAttribute('data-nosearch'))));
+      await p.evaluate(() => dispatch('go:ownerdaily'));
+      await p.waitForTimeout(150);
       await p.click('#main [data-act="owner:logout"]');
       await p.waitForSelector('[name="passcode"]', { timeout: 10000 });
       ok('★ ออกจากระบบแล้วเบราว์เซอร์ลืมรหัส กลับมาหน้าใส่รหัสผ่าน', await p.evaluate(() => !localStorage.getItem('financii.pass.v2')
