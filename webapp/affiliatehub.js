@@ -94,13 +94,37 @@ const KINDS = ['brand', 'affiliate', 'client'];
 const r2 = (x) => Math.round(x * 100) / 100;
 /** ค่าแอดทั้งหมดที่ AffiliateHub อ่านได้ แยกตามว่าเป็นของใคร พร้อมชื่อช่อง — ให้ตรวจได้ว่าแยกถูก
     { brand: { spend, channels: [{ name, spend }] }, affiliate: {...}, client: {...} } ช่องเรียงจากยอดมากไปน้อย */
+/** ชื่อช่องของแถวค่าแอด และรู้ไหมว่าเป็นช่องไหน — Product GMV Max เป็นของร้าน · บัญชี TikTok "0" หรือว่าง
+    กับช่องว่าง = AffiliateHub ไม่รู้ช่อง (แคมเปญที่ลบไปแล้ว) ใช้ชื่อแคมเปญแทน */
+function channelOf(r) {
+  if (r.format === 'product') return { name: 'Product GMV Max', known: true };
+  const acct = String(r.tiktok_account || '').trim();
+  const ch = String(r.channel || '').trim();
+  if (acct && acct !== '0') return { name: acct, known: true };
+  if (ch) return { name: ch, known: true };
+  return { name: String(r.campaign_name || '').trim() || 'ไม่ทราบช่อง', known: false };
+}
+const sideOf = (r) => (KINDS.indexOf(r.belongs_to) >= 0 ? r.belongs_to : 'affiliate');
+
+/** ค่าแอดรายวันรายช่อง [{ date, side, name, amount, known }] — ทุกวันที่ AffiliateHub ตอบมา (รวมแถวศูนย์ ให้แทนที่วันนั้นได้ครบ) */
+function channelRows(payload) {
+  const acc = {};
+  ((payload && payload.rows) || []).forEach(function (r) {
+    if (!r.date) return;
+    const c = channelOf(r);
+    const k = r.date + '|' + sideOf(r) + '|' + c.name;
+    const o = acc[k] || (acc[k] = { date: r.date, side: sideOf(r), name: c.name, amount: 0, known: c.known });
+    o.amount += Number(r.spend) || 0;
+  });
+  return Object.keys(acc).sort().map((k) => Object.assign(acc[k], { amount: r2(acc[k].amount) }));
+}
+
 function spendBreakdown(payload) {
   const acc = {};
   KINDS.forEach((k) => { acc[k] = {}; });
   ((payload && payload.rows) || []).forEach(function (r) {
-    const k = KINDS.indexOf(r.belongs_to) >= 0 ? r.belongs_to : 'affiliate';
-    const name = r.format === 'product' ? 'Product GMV Max'
-      : String(r.tiktok_account || r.channel || r.campaign_name || 'ไม่ทราบช่อง').trim();
+    const k = sideOf(r);
+    const name = channelOf(r).name;
     acc[k][name] = (acc[k][name] || 0) + (Number(r.spend) || 0);
   });
   const out = {};
@@ -146,6 +170,22 @@ function summaryLine() {
       + c.diff.slice(0, 5).map((x) => x.date + ' ' + x.ah + '≠' + x.stored).join(', ')) : '—');
 }
 
+/** ค่าแอดนายหน้ารายช่องของแต่ละเดือนในช่วง (จากที่เก็บไว้) หนึ่งบรรทัดต่อเดือน — ดูใน log ของ Railway ได้ */
+async function monthLines(book, from, to) {
+  const money = (x) => Number(x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const out = [];
+  for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDay(m + '-28', 7).slice(0, 7)) {
+    const a = m + '-01' < from ? from : m + '-01';
+    const end = addDay(addDay(m + '-28', 7).slice(0, 7) + '-01', -1);
+    const b = end > to ? to : end;
+    const list = (await store.channelsList(book, a, b)).filter((x) => x.side === 'affiliate' && Number(x.amount) > 0);
+    const total = list.reduce((s, x) => s + Number(x.amount), 0);
+    out.push('AffiliateHub ค่าแอดนายหน้ารายช่อง ' + a + '–' + b + ' → ' + book + ' · รวม ' + money(total) + ' · '
+      + (list.length ? list.map((x) => x.name + (x.known ? '' : ' [ไม่รู้ช่อง]') + ' ' + money(x.amount)).join(' · ') : 'ไม่มี'));
+  }
+  return out;
+}
+
 /** ค่าคอมและยอดขายของช่องนายหน้าต่อวัน { day: { gmv, commission } } */
 function earningsByDay(payload) {
   const out = {};
@@ -178,6 +218,7 @@ async function runOnce(days, earnDays, say) {
     if (spend === null) throw new Error('AffiliateHub รุ่นนี้ยังไม่บอกว่าแอดเป็นของใคร (belongs_to) — อัปเดต AffiliateHub ก่อน');
     const items = Object.keys(spend).sort().map((d) => ({ date: d, shop: LABEL, amount: spend[d] }));
     if (items.length) await store.adsUpsert(BOOK, items, 'affiliatehub', false);
+    await store.channelsReplace(BOOK, channelRows(spendPayload));
     STATUS.spend = Object.keys(spend).reduce((s, d) => s + spend[d], 0);
     STATUS.days = items.length;
     STATUS.readAt = spendPayload.updated_at || '';
@@ -205,6 +246,7 @@ async function runOnce(days, earnDays, say) {
     }
     Object.assign(STATUS, { ok: true, error: '', from: w.from, to: w.to });
     if (say || (STATUS.check && !STATUS.check.ok)) console.log(summaryLine());
+    if (say) (await monthLines(BOOK, w.from, w.to)).forEach((l) => console.log(l));
   } catch (e) {
     Object.assign(STATUS, { ok: false, error: e.message });
     console.warn('AffiliateHub: ' + e.message);
@@ -238,4 +280,4 @@ function status() {
   return Object.assign({ on: enabled(), label: LABEL, everyMinutes: MINUTES }, STATUS);
 }
 
-module.exports = { enabled, start, tick, runOnce, status, spendByDay, earningsByDay, spendBreakdown, compareStored, windowDays, setBookSource, LABEL };
+module.exports = { enabled, start, tick, runOnce, status, spendByDay, earningsByDay, spendBreakdown, channelRows, compareStored, windowDays, setBookSource, LABEL };

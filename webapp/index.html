@@ -23586,7 +23586,7 @@ EXTRA_INPUT.push(function (t) {
 /* tab: '' = เลือกให้เอง · shop = ร้านค้า (SellerHub) · aff = นายหน้า (AffiliateHub) · books = ตามบัญชี
    feed = บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub { book, name } */
 const OWNER = { key: '', ads: [], sales: [], products: [], ah: undefined, feed: undefined, loading: false, error: '', salesError: '',
-  pick: [], tab: '', widget: undefined, months: undefined, view: null, onScreen: false };
+  pick: [], tab: '', widget: undefined, months: undefined, view: null, onScreen: false, channels: [] };
 /* months = เดือนที่มีข้อมูลในบริษัทนี้ [{ month, ads, gmv, commission, last }]
    view = ช่วงที่ดูในหน้านี้ { kind: 'month', code: 'YYYY-MM' } หรือ { kind: 'year', code: 'YYYY' } — แยกจากงวดบัญชี
    onScreen = กำลังเปิดหน้านี้อยู่ (ออกไปหน้าอื่นแล้วกลับมา = เริ่มที่เดือนปัจจุบันใหม่) */
@@ -23667,14 +23667,38 @@ function ownerTopPicker() {
   if (STATE.screen !== 'ownerdaily' || !ownerVisible()) {
     OWNER.onScreen = false;
     if (lab) lab.textContent = 'งวดบัญชี';
-    if (sel) sel.setAttribute('aria-label', 'เลือกงวดบัญชี');
+    if (sel) { sel.setAttribute('aria-label', 'เลือกงวดบัญชี'); sel.removeAttribute('data-nosearch'); }
     return '';
   }
   if (!OWNER.onScreen) { OWNER.onScreen = true; OWNER.view = null; }
   if (lab) lab.textContent = 'ดูข้อมูล';
-  if (sel) sel.setAttribute('aria-label', 'เลือกเดือนหรือทั้งปีที่ดู');
+  /* ใช้รายการของเบราว์เซอร์ตรง ๆ ไม่ใช่กล่องค้นหา (ตัวเลือกเกิน 15 รายการ) — กล่องค้นหาชนกับรายการของ Safari บน iPad */
+  if (sel) { sel.setAttribute('aria-label', 'เลือกเดือนหรือทั้งปีที่ดู'); sel.setAttribute('data-nosearch', ''); }
   return ownerViewOptions();
 }
+/** แถบเลือกช่วงบนหน้า (นอกจากปุ่ม "ดูข้อมูล" มุมขวาบน): เดือนก่อน · เดือนที่ดู · เดือนถัดไป · เดือนนี้ · ทั้งปี
+    ปุ่มธรรมดา กดได้ทุกเครื่อง · ไม่มีเดือนหรือปีในอนาคต */
+function ownerPeriodBar() {
+  const v = ownerView();
+  const now = ownerToday().slice(0, 7), yNow = now.slice(0, 4);
+  const shift = (m, n) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
+  const on = (label) => '<button class="chip on" aria-current="true">' + esc(label) + '</button>';
+  let h;
+  if (v.kind === 'year') {
+    const prev = String(Number(v.code) - 1), next = String(Number(v.code) + 1);
+    h = chip('ownview:y:' + prev, '‹ ทั้งปี ' + thYear(prev)) + on('ทั้งปี ' + thYear(v.code))
+      + (next <= yNow ? chip('ownview:y:' + next, 'ทั้งปี ' + thYear(next) + ' ›') : '')
+      + chip('ownview:m:' + now, 'เดือนนี้');
+  } else {
+    const prev = shift(v.code, -1), next = shift(v.code, 1);
+    h = chip('ownview:m:' + prev, '‹ ' + thPeriod(prev)) + on(thPeriod(v.code))
+      + (next <= now ? chip('ownview:m:' + next, thPeriod(next) + ' ›') : '')
+      + (v.code !== now ? chip('ownview:m:' + now, 'เดือนนี้') : '')
+      + chip('ownview:y:' + v.code.slice(0, 4), 'ทั้งปี ' + thYear(v.code.slice(0, 4)));
+  }
+  return '<div class="chips owner-period" role="group" aria-label="เลือกช่วงที่ดู" style="margin:0 0 12px">' + h + '</div>';
+}
+
 /** เลือกช่วงที่ดู: 'm:YYYY-MM' หรือ 'y:YYYY' */
 function ownerSetView(val) {
   const m = /^m:(\d{4}-\d{2})$/.exec(val), y = /^y:(\d{4})$/.exec(val);
@@ -23720,7 +23744,12 @@ function ownerAdsLoad(key, from, to) {
   const months = ownerMonthsFetch()
     .then(function (m) { OWNER.months = m; })
     .catch(function () { OWNER.months = []; });
-  return Promise.all([ads, sales, months])
+  /* ค่าแอดรายช่องจาก AffiliateHub — อ่านไม่ได้ก็แค่ไม่มีตารางรายช่อง */
+  const channels = (SYNC.mode === 'server' ? fetch('/api/ads/channels?book=' + encodeURIComponent(SYNC.book) + '&from=' + from + '&to=' + to,
+    { headers: syncHeaders() }).then((r) => (r.ok ? r.json() : { items: [] })) : Promise.resolve({ items: [] }))
+    .then(function (b) { OWNER.channels = (b && b.items) || []; })
+    .catch(function () { OWNER.channels = []; });
+  return Promise.all([ads, sales, months, channels])
     .then(function () { OWNER.loading = false; if (STATE.screen === 'ownerdaily') render(); });
 }
 /** บันทึกค่าแอด — items = [{ date, shop, amount }] · amount null = ลบ */
@@ -23822,7 +23851,8 @@ function scOwnerDaily() {
         body: ownerLoadNote() + '<div class="empty">ยังไม่มียอดขายจาก SellerHub ใน' + esc(R.label) + ' — เลือกช่วงอื่นที่ปุ่ม "ดูข้อมูล" มุมขวาบน (SellerHub ส่งย้อนหลังได้ราว 3 เดือน)</div>' }))
       + ownerAdList(sd.shopAds, pick, 'ค่าแอดร้านค้า');
   } else if (tab === 'aff') {
-    body = ownerAffiliateCard(from, to, sd.affSales, sd.affAds, actions) + ownerAhCheckCard() + ownerAdList(sd.affAds, [], 'ค่าแอดนายหน้า');
+    body = ownerAffiliateCard(from, to, sd.affSales, sd.affAds, actions) + ownerChannelsCard(from, to, sd.affAds)
+      + ownerAhCheckCard() + ownerAdList(sd.affAds, [], 'ค่าแอดนายหน้า');
   } else {
     const shops = ownerShops(OWNER.ads, []);
     const pick = OWNER.pick.filter((x) => shops.indexOf(x) >= 0);
@@ -23831,7 +23861,7 @@ function scOwnerDaily() {
     body = ownerBooksCard(from, to, pick, chips, actions) + ownerAdList(OWNER.ads, pick, 'รายการค่าแอด');
   }
   const links = tab === 'aff' ? ownerAffiliateHubCard() + ownerIngestCard() : ownerIngestCard() + ownerAffiliateHubCard();
-  return ownerFeedNotice() + ownerMonthsNotice() + (server ? ownerSummaryCard(from, to, sd, tab) : '') + body + links;
+  return ownerPeriodBar() + ownerFeedNotice() + ownerMonthsNotice() + (server ? ownerSummaryCard(from, to, sd, tab) : '') + body + links;
 }
 
 /** สรุปบนสุด: กำไรของร้านค้า ของนายหน้า และรวมสองฝั่ง — กดเพื่อดูรายละเอียดแต่ละฝั่ง */
@@ -23885,6 +23915,41 @@ function ownerAffiliateCard(from, to, sales, ads, actions) {
       + (SYNC.affiliatehub ? ' — AffiliateHub เก็บค่าแอดย้อนหลังได้ราว 45 วัน' : ' — ยังไม่ได้ตั้งกุญแจ AffiliateHub (ดูการ์ดด้านล่าง)') + '</div>'),
     foot: 'มาจาก AffiliateHub: ช่องที่ตั้งเป็นนายหน้าเท่านั้น (ช่องของร้านอยู่ฝั่งร้านค้า · ช่องของลูกค้าไม่นับ) · '
       + 'กำไรหลังค่าแอด = ค่าคอม − ค่าแอด · ค่าคอมเป็นยอดประมาณของ TikTok จนกว่าจะปิดยอด · ' + ownerLatestNote(),
+  });
+}
+
+/** ค่าแอดแต่ละช่องของช่วงที่ดู (จาก AffiliateHub) — นายหน้าก่อน แล้วของร้าน และของลูกค้า
+    ช่องที่ AffiliateHub ไม่รู้ (แคมเปญที่ลบไปแล้ว) บอกไว้ เพราะนับเป็นนายหน้าไว้ก่อน */
+function ownerChannelsCard(from, to, affAds) {
+  if (SYNC.mode !== 'server' || SYNC.role !== 'owner' || !SYNC.affiliatehub) return '';
+  const R = ownerRange();
+  const list = (OWNER.channels || []).filter((x) => Number(x.amount) > 0);
+  const SIDE = { affiliate: 'นายหน้า', brand: 'ของร้าน', client: 'ของลูกค้า (ไม่นับ)' };
+  const sum = {};
+  list.forEach((x) => { sum[x.side] = (sum[x.side] || 0) + M(String(x.amount)); });
+  const share = (x) => (sum[x.side] ? shareText(M(String(x.amount)) / sum[x.side]) : '—');
+  const unknown = list.filter((x) => x.side === 'affiliate' && !x.known);
+  const unknownSum = unknown.reduce((s, x) => s + M(String(x.amount)), 0);
+  const adTotal = affAds.filter((a) => a.date >= from && a.date <= to).reduce((s, a) => s + M(String(a.amount)), 0);
+  const gap = Math.abs(adTotal - (sum.affiliate || 0)) > M('1');
+  return card({
+    title: 'ค่าแอดแต่ละช่อง', sub: R.label + ' · จาก AffiliateHub · ช่องนายหน้า ' + list.filter((x) => x.side === 'affiliate').length + ' ช่อง',
+    body: (unknownSum ? '<div class="note warn">มี ' + fmt(unknownSum) + ' จากแคมเปญที่ AffiliateHub ไม่รู้ว่าเป็นช่องไหน (แคมเปญที่ลบไปแล้ว) '
+        + 'ตอนนี้นับเป็นนายหน้าไว้ก่อน — ถ้าเป็นของร้านหรือของลูกค้า ค่าแอดนายหน้าจะลดลงตามนั้น</div>' : '')
+      + (gap ? '<div class="note">ค่าแอดนายหน้ารวมของช่วงนี้ ' + fmt(adTotal) + ' · แยกรายช่องได้ ' + fmt(sum.affiliate || 0)
+        + ' — รายช่องมีเฉพาะวันที่ AffiliateHub ยังเก็บไว้ (45 วัน) ตอนที่เว็บบัญชีเริ่มเก็บรายช่อง วันที่เก่ากว่านั้นมีแต่ยอดรวม</div>' : '')
+      + kpi([
+        { label: 'นายหน้า', value: fmt(sum.affiliate || 0), sub: list.filter((x) => x.side === 'affiliate').length + ' ช่อง · เข้าเว็บบัญชี' },
+        { label: 'ของร้าน', value: fmt(sum.brand || 0), sub: 'ไปฝั่งร้านค้าทาง SellerHub' },
+        { label: 'ของลูกค้า', value: fmt(sum.client || 0), sub: 'ไม่นับ' },
+      ]) + tbl({
+        cols: [{t:'ช่อง'}, {t:'ฝั่ง'}, {t:'วันที่มีค่าแอด',a:'r'}, {t:'ค่าแอด',a:'r'}, {t:'% ของฝั่ง',a:'r'}],
+        rows: list.map((x) => [x.known ? x.name : {html: esc(x.name) + ' <span class="dim">· ไม่รู้ช่อง (แคมเปญที่ลบแล้ว)</span>'},
+          SIDE[x.side] || x.side, {c: String(x.days)}, {n: M(String(x.amount))}, {c: share(x)}]),
+        empty: OWNER.loading ? 'กำลังโหลด…' : 'ยังไม่มีค่าแอดรายช่องในช่วงนี้',
+      }),
+    foot: 'ฝั่งของแต่ละช่องตั้งที่ AffiliateHub → API ค่าแอด → ช่องไลฟ์ · Product GMV Max เป็นของร้านเสมอ · '
+      + 'ช่องที่ไม่ได้ตั้งนับเป็นนายหน้า · เรียงจากค่าแอดมากไปน้อย',
   });
 }
 

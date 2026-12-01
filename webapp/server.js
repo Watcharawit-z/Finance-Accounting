@@ -295,6 +295,14 @@ async function api(req, res, url, query) {
     return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'วิธีเรียกไม่ถูกต้อง' } });
   }
 
+  /* ค่าแอดรายช่องจาก AffiliateHub ของช่วงที่ขอ — เฉพาะเจ้าของ */
+  if (url === '/api/ads/channels') {
+    if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });
+    if (req.method !== 'GET') return json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'ใช้ GET' } });
+    const day = (k) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+    return json(res, 200, { book, items: await store.channelsList(book, day('from'), day('to')) });
+  }
+
   /* เดือนที่มีข้อมูลของเจ้าของในบริษัทนี้ — หน้าเจ้าของใช้พาไปเดือนที่มีข้อมูล (งวดที่เปิดอยู่อาจยังว่าง) */
   if (url === '/api/sales/months') {
     if (role !== 'owner') return json(res, 403, { error: { code: 'OWNER_ONLY', message: 'หน้านี้สำหรับเจ้าของเท่านั้น' } });

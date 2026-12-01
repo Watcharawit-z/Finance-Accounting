@@ -129,6 +129,23 @@ async function init() {
       "kind text NOT NULL DEFAULT 'shop'"]) {
       await c.query('ALTER TABLE financii_shop_sales ADD COLUMN IF NOT EXISTS ' + col);
     }
+    /* ค่าแอดรายช่องรายวันจาก AffiliateHub (ข้อมูลของเจ้าของ) — หนึ่งแถว = วัน ฝั่ง ช่อง
+       side   brand (ของร้าน) · affiliate (นายหน้า) · client (ของลูกค้า)
+       name   ชื่อบัญชี TikTok หรือช่อง · Product GMV Max · แคมเปญที่ไม่รู้ช่องใช้ชื่อแคมเปญ
+       known  false = AffiliateHub ไม่รู้ว่าเป็นช่องไหน (แคมเปญที่ลบไปแล้ว) — นับเป็นนายหน้าไว้ก่อน
+       AffiliateHub เก็บค่าแอดไว้ 45 วัน — ที่นี่เก็บสะสมไว้ ดูย้อนหลังได้นานกว่า */
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS financii_ad_channels (
+        book        text NOT NULL,
+        day         date NOT NULL,
+        side        text NOT NULL,
+        name        text NOT NULL,
+        amount      numeric(16,2) NOT NULL,
+        known       boolean NOT NULL DEFAULT true,
+        source      text NOT NULL DEFAULT 'affiliatehub',
+        updated_at  timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (book, day, side, name)
+      )`);
     /* ค่าตั้งของเซิร์ฟเวอร์ที่เจ้าของตั้งจากในแอป — เช่น feed_book: บริษัทที่รับข้อมูลจาก SellerHub และ AffiliateHub */
     await c.query(`
       CREATE TABLE IF NOT EXISTS financii_settings (
@@ -609,7 +626,7 @@ async function moveFed(fromBook, toBook) {
   if (!validBook(fromBook) || !validBook(toBook)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
   if (fromBook === toBook) return { ads: 0, sales: 0, products: 0 };
   const tables = [['financii_ad_spend', 'shop, day', 'ads'], ['financii_shop_sales', 'shop, day', 'sales'],
-    ['financii_shop_products', 'shop, day, sku', 'products']];
+    ['financii_shop_products', 'shop, day, sku', 'products'], ['financii_ad_channels', 'day, side, name', 'channels']];
   return withClient(async function (c) {
     await c.query('BEGIN');
     try {
@@ -627,6 +644,46 @@ async function moveFed(fromBook, toBook) {
       try { await c.query('ROLLBACK'); } catch (_) { /* ปิดไปแล้ว */ }
       throw e;
     }
+  });
+}
+
+/** ค่าแอดรายช่อง: แทนที่ทั้งวันของทุกวันที่ส่งมา (วันที่ไม่ได้ส่งมาไม่แตะ — AffiliateHub ลบค่าที่เก่ากว่า 45 วันไปแล้ว)
+    rows = [{ date, side, name, amount, known }] */
+async function channelsReplace(book, rows) {
+  if (!validBook(book)) throw fail('BAD_BOOK', 'รหัสสมุดไม่ถูกต้อง');
+  const SIDES = ['brand', 'affiliate', 'client'];
+  const clean = (rows || []).filter((r) => r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && SIDES.indexOf(r.side) >= 0
+    && String(r.name || '').trim() && isFinite(Number(r.amount)));
+  const days = Array.from(new Set(clean.map((r) => r.date))).sort();
+  if (!days.length) return { days: 0, rows: 0 };
+  return withClient(async function (c) {
+    await c.query('BEGIN');
+    try {
+      await c.query('DELETE FROM financii_ad_channels WHERE book = $1 AND day = ANY($2::date[])', [book, days]);
+      for (const r of clean) {
+        await c.query(`INSERT INTO financii_ad_channels (book, day, side, name, amount, known, source, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, 'affiliatehub', now())
+          ON CONFLICT (book, day, side, name) DO UPDATE SET amount = financii_ad_channels.amount + EXCLUDED.amount`,
+          [book, r.date, r.side, String(r.name).trim().slice(0, 200), (Math.round(Number(r.amount) * 100) / 100).toFixed(2), r.known !== false]);
+      }
+      await c.query('COMMIT');
+      return { days: days.length, rows: clean.length };
+    } catch (e) {
+      try { await c.query('ROLLBACK'); } catch (_) { /* ปิดไปแล้ว */ }
+      throw e;
+    }
+  });
+}
+/** ค่าแอดรายช่องรวมของช่วง [{ side, name, known, amount, days }] เรียงตามฝั่งแล้วยอดมากไปน้อย */
+async function channelsList(book, from, to) {
+  return withClient(async function (c) {
+    const r = await c.query(`
+      SELECT side, name, bool_and(known) AS known, sum(amount)::text AS amount, count(*) FILTER (WHERE amount > 0) AS days
+        FROM financii_ad_channels
+       WHERE book = $1 AND ($2::date IS NULL OR day >= $2::date) AND ($3::date IS NULL OR day <= $3::date)
+       GROUP BY side, name
+       ORDER BY CASE side WHEN 'affiliate' THEN 0 WHEN 'brand' THEN 1 ELSE 2 END, sum(amount) DESC, name`, [book, from || null, to || null]);
+    return r.rows.map((x) => ({ side: x.side, name: x.name, known: x.known, amount: x.amount, days: Number(x.days) }));
   });
 }
 
@@ -658,4 +715,4 @@ async function healthy() {
 
 module.exports = { enabled, init, read, write, healthy, listBooks, removeBook, listTrash, restoreTrash, purgeTrash,
   adsList, adsUpsert, cleanAdItems, salesList, salesUpsert, cleanSalesItems,
-  productsReplace, productsList, cleanProductBatch, settingGet, settingSet, moveFed, ownerMonths, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };
+  productsReplace, productsList, cleanProductBatch, settingGet, settingSet, moveFed, ownerMonths, channelsReplace, channelsList, authGet, authSet, authDel, validBook, DEFAULT_BOOK, BOOK: DEFAULT_BOOK };

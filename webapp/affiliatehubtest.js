@@ -44,6 +44,15 @@ const ah = require('./affiliatehub');
   ok('★ เทียบกับที่เก็บไว้: วันที่ตรงไม่ฟ้อง · วันที่เก็บไว้แต่ AffiliateHub ไม่มีฟ้อง · ไม่นับวันแรกของช่วง · ไม่นับร้านอื่น',
     cmp.ok === false && cmp.days === 3 && cmp.diff.length === 1 && cmp.diff[0].date === '2026-11-29' && cmp.diff[0].stored === 10
     && cmp.ah === 400.25 && cmp.stored === 410.25, JSON.stringify(cmp));
+  const chRows = ah.channelRows({ rows: SPEND.rows.concat([
+    { date: '2026-11-27', belongs_to: 'affiliate', format: 'live', tiktok_account: 'ช่องนายหน้า ก', spend: 0.5 },
+    { date: '2026-11-26', belongs_to: 'affiliate', format: 'live', tiktok_account: '0', campaign_name: 'ช่องโบว์14_20261113', spend: 20 },
+    { date: '2026-11-26', belongs_to: 'affiliate', format: 'live', tiktok_account: '', campaign_name: '', spend: 3 }]) });
+  const chOf = (d, n) => chRows.find((x) => x.date === d && x.name === n);
+  ok('★ ค่าแอดรายวันรายช่อง: รวมหลายแคมเปญของช่องเดียวกัน · Product GMV Max เป็นของร้าน · ไม่รู้ช่องใช้ชื่อแคมเปญและบอกว่าไม่รู้',
+    chOf('2026-11-27', 'ช่องนายหน้า ก').amount === 300.75 && chOf('2026-11-27', 'Product GMV Max').side === 'brand'
+    && chOf('2026-11-26', 'ช่องโบว์14_20261113').known === false && chOf('2026-11-26', 'ไม่ทราบช่อง').amount === 3
+    && chOf('2026-11-28', 'บาโบรีวิว').side === 'client' && chOf('2026-11-27', 'ช่องนายหน้า ข').known === true, JSON.stringify(chRows));
   const w = ah.windowDays(7, Date.parse('2026-11-29T20:00:00Z'));
   ok('ช่วง 7 วันตามเวลาไทย (ตี 3 วันที่ 30 ไทย = วันที่ 30)', w.from === '2026-11-24' && w.to === '2026-11-30', w.from + ' – ' + w.to);
 
@@ -127,6 +136,16 @@ const ah = require('./affiliatehub');
       /นายหน้า 400\.25 \(ช่องนายหน้า ก 300\.25, ช่องนายหน้า ข 100\.00\)/.test(line) && /ของร้าน \(ไปทาง SellerHub\) 900\.00 \(Product GMV Max/.test(line)
       && /ของลูกค้า \(ไม่นับ\) 827\.00 \(บาโบรีวิว 827\.00\)/.test(line) && /ค่าคอมนายหน้า 1,900\.50/.test(line)
       && /ค่าแอดเก่าสุดที่ AffiliateHub มี 2026-11-27/.test(line) && /ตรวจกับที่เก็บไว้: ตรงกัน/.test(line), line);
+    const ch = await call('/api/ads/channels?from=2026-11-01&to=2026-11-30', as('owner-999'));
+    const chIn = (n) => (ch.body.items || []).find((x) => x.name === n) || {};
+    ok('★ ค่าแอดรายช่อง พ.ย.: นายหน้า ก 300.25 ข 100 (นายหน้าก่อน มากไปน้อย) · Product GMV Max 900 ของร้าน · บาโบรีวิว 827 ของลูกค้า',
+      ch.status === 200 && ch.body.items[0].name === 'ช่องนายหน้า ก' && chIn('ช่องนายหน้า ก').amount === '300.25' && chIn('ช่องนายหน้า ข').amount === '100.00'
+      && chIn('Product GMV Max').side === 'brand' && chIn('Product GMV Max').amount === '900.00' && chIn('บาโบรีวิว').side === 'client'
+      && chIn('บาโบรีวิว').amount === '827.00' && chIn('บาโบรีวิว').days === 2, JSON.stringify(ch.body.items));
+    ok('★ รหัสทีมบัญชีดูค่าแอดรายช่องไม่ได้ (403)', (await call('/api/ads/channels?from=2026-11-01&to=2026-11-30', as('staff-111'))).status === 403);
+    for (let i = 0; i < 50 && !/ค่าแอดนายหน้ารายช่อง 2026-11-01–2026-11-30/.test(log); i++) await wait(100);
+    const mline = log.split('\n').find((x) => /ค่าแอดนายหน้ารายช่อง 2026-11-01–2026-11-30/.test(x)) || '';
+    ok('★ log บอกค่าแอดนายหน้ารายช่องของ พ.ย. ทั้งเดือน', /รวม 400\.25 · ช่องนายหน้า ก 300\.25 · ช่องนายหน้า ข 100\.00$/.test(mline), mline);
     const sales = await call('/api/sales?from=2026-11-01&to=2026-11-30', as('owner-999'));
     const s27 = sales.body.items.find((x) => x.date === '2026-11-27');
     ok('★ ค่าคอมเข้าเป็นรายได้ของรายการเดียวกัน (kind affiliate): ยอดขาย 12,000 ค่าคอม 1,500.50 — ไม่รวมของลูกค้า',
@@ -151,6 +170,9 @@ const ah = require('./affiliatehub');
     ok('★ ดึงตอนนี้: ยอดใหม่แทนยอดเดิม ไม่ซ้ำแถว (600) · ค่าคอมพังเสียเฉพาะค่าคอม', run.status === 200 && run.body.ok === true
       && /404/.test(run.body.commissionError) && after.body.items.length === 1 && after.body.items[0].amount === '600.00',
       JSON.stringify(after.body.items) + ' · ' + run.body.commissionError);
+    const ch2 = await call('/api/ads/channels?from=2026-11-27&to=2026-11-27', as('owner-999'));
+    ok('ดึงซ้ำ: ค่าแอดรายช่องแทนที่ทั้งวัน ไม่บวกซ้ำ (นายหน้า ก 500)', ((ch2.body.items || []).find((x) => x.name === 'ช่องนายหน้า ก') || {}).amount === '500.00',
+      JSON.stringify(ch2.body.items));
   } finally {
     srv.kill();
   }
